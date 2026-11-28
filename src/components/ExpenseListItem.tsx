@@ -27,6 +27,7 @@ interface ExpenseListItemProps {
     isSelecting?: boolean;
     isSelected?: boolean;
     onToggleSelect?: (id: number) => void;
+    hideDate?: boolean;
 }
 
 const ExpenseListItemInner: React.FC<ExpenseListItemProps> = ({
@@ -37,6 +38,7 @@ const ExpenseListItemInner: React.FC<ExpenseListItemProps> = ({
     isSelecting = false,
     isSelected = false,
     onToggleSelect,
+    hideDate = false,
 }) => {
     const { colors } = useTheme();
     const category = getCategoryById(expense.category);
@@ -326,9 +328,11 @@ const ExpenseListItemInner: React.FC<ExpenseListItemProps> = ({
                             <Text style={[styles.amount, { color: colors.text }]}>
                                 {formatCurrency(expense.amount)}
                             </Text>
-                            <Text style={[styles.date, { color: colors.textMuted }]}>
-                                {getRelativeDay(expense.date)}
-                            </Text>
+                            {!hideDate && (
+                                <Text style={[styles.date, { color: colors.textMuted }]}>
+                                    {getRelativeDay(expense.date)}
+                                </Text>
+                            )}
                         </View>
                     </Animated.View>
                 </Pressable>
@@ -347,6 +351,7 @@ export const ExpenseListItem = React.memo(ExpenseListItemInner, (prev, next) => 
         prev.expense.date === next.expense.date &&
         prev.isSelecting === next.isSelecting &&
         prev.isSelected === next.isSelected &&
+        prev.hideDate === next.hideDate &&
         prev.onPress === next.onPress &&
         prev.onDelete === next.onDelete &&
         prev.onLongPress === next.onLongPress &&
@@ -443,6 +448,7 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontWeight: '700',
         marginBottom: 2,
+        fontVariant: ['tabular-nums'],
     },
     date: {
         fontSize: 11,

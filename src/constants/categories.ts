@@ -19,6 +19,7 @@ export const CATEGORIES = [
   { id: 'office', name: 'Office', icon: 'briefcase', color: '#78716C' },
   { id: 'fuel', name: 'Fuel', icon: 'speedometer', color: '#EA580C' },
   { id: 'kids', name: 'Kids', icon: 'happy', color: '#FB7185' },
+  { id: 'lend', name: 'Lend', icon: 'cash', color: '#0284C7' },
   { id: 'others', name: 'Others', icon: 'ellipsis-horizontal', color: '#64748B' },
 ] as const;
 

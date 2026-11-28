@@ -1,12 +1,16 @@
-import React, { useEffect, useState, createContext, useContext } from 'react';
-import { View, ActivityIndicator, StyleSheet, StatusBar, Linking } from 'react-native';
+import React, { useEffect, useState, useRef, useCallback, createContext, useContext } from 'react';
+import { View, ActivityIndicator, StyleSheet, StatusBar, Linking, AppState, AppStateStatus } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold } from '@expo-google-fonts/inter';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { AppNavigator } from './src/navigation/AppNavigator';
+import { AppLockOverlay } from './src/components/AppLockOverlay';
 import { initDatabase } from './src/database/database';
 import { notificationService } from './src/services/notificationService';
 import { smsListenerService } from './src/services/smsListenerService';
+import { learnRulesFromExistingExpenses } from './src/services/categorizerService';
+import { appLockService } from './src/services/appLockService';
 
 // Context to share deep link state across the app
 interface DeepLinkContextType {
@@ -24,11 +28,49 @@ export const useDeepLink = () => useContext(DeepLinkContext);
 const AppContent: React.FC = () => {
   const { colors, isDark } = useTheme();
   const [dbReady, setDbReady] = useState(false);
+  const [lockReady, setLockReady] = useState(false);
+  const [isLocked, setIsLocked] = useState(false);
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const [lockError, setLockError] = useState<string | null>(null);
   const [shouldShowAddExpense, setShouldShowAddExpense] = useState(false);
+
+  const isAuthenticatingRef = useRef(false);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+
+  const triggerUnlock = useCallback(async () => {
+    if (isAuthenticatingRef.current) return;
+    isAuthenticatingRef.current = true;
+    setIsAuthenticating(true);
+    setLockError(null);
+
+    try {
+      const result = await appLockService.authenticate();
+      if (result.success) {
+        setIsLocked(false);
+      } else if (result.error && result.error !== 'user_cancel' && result.error !== 'system_cancel') {
+        setLockError('Authentication failed. Please try again.');
+      }
+    } catch {
+      setLockError('Could not verify device lock. Please try again.');
+    } finally {
+      isAuthenticatingRef.current = false;
+      setIsAuthenticating(false);
+    }
+  }, []);
 
   useEffect(() => {
     const setupApp = async () => {
       try {
+        const lockEnabled = await appLockService.isEnabled();
+        if (lockEnabled) {
+          setIsLocked(true);
+        }
+        setLockReady(true);
+
+        if (lockEnabled) {
+          triggerUnlock();
+        }
+
         // Initialize database
         await initDatabase();
         setDbReady(true);
@@ -36,15 +78,45 @@ const AppContent: React.FC = () => {
         // Schedule notifications after DB is ready
         await notificationService.scheduleAllNotifications();
 
-         // Initialize SMS service for auto-tracking (Android only)
+        // Initialize SMS service for auto-tracking (Android only)
         await smsListenerService.initSMSService();
+
+        // Backfill merchant categorization rules from existing expenses on first run
+        await learnRulesFromExistingExpenses({ onlyIfEmpty: true });
       } catch (error) {
         console.error('App initialization failed:', error);
+        setLockReady(true);
       }
     };
 
     setupApp();
-  }, []);
+  }, [triggerUnlock]);
+
+  // Lock when returning from background if App Lock is enabled
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', async (nextAppState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextAppState;
+
+      if (prevState !== 'background' && nextAppState === 'background') {
+        if (!isAuthenticatingRef.current) {
+          const enabled = await appLockService.isEnabled();
+          if (enabled) {
+            setIsLocked(true);
+            setLockError(null);
+          }
+        }
+      } else if (prevState === 'background' && nextAppState === 'active') {
+        const enabled = await appLockService.isEnabled();
+        if (enabled && !isAuthenticatingRef.current) {
+          setIsLocked(true);
+          triggerUnlock();
+        }
+      }
+    });
+
+    return () => subscription.remove();
+  }, [triggerUnlock]);
 
   // Handle deep links
   useEffect(() => {
@@ -55,14 +127,12 @@ const AppContent: React.FC = () => {
       }
     };
 
-    // Handle app opened via deep link
     Linking.getInitialURL().then((url) => {
       if (url && url.includes('add-expense')) {
         setShouldShowAddExpense(true);
       }
     });
 
-    // Handle deep link while app is running
     const subscription = Linking.addEventListener('url', handleDeepLink);
 
     return () => {
@@ -70,7 +140,7 @@ const AppContent: React.FC = () => {
     };
   }, []);
 
-  if (!dbReady) {
+  if (!dbReady || !lockReady) {
     return (
       <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
         <ActivityIndicator size="large" color={colors.primary} />
@@ -87,6 +157,13 @@ const AppContent: React.FC = () => {
       <NavigationContainer>
         <AppNavigator />
       </NavigationContainer>
+      {isLocked && (
+        <AppLockOverlay
+          onUnlock={triggerUnlock}
+          isAuthenticating={isAuthenticating}
+          errorMessage={lockError}
+        />
+      )}
     </DeepLinkContext.Provider>
   );
 };
@@ -108,9 +185,11 @@ export default function App() {
   }
 
   return (
-    <ThemeProvider>
-      <AppContent />
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <AppContent />
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 

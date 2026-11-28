@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { getCardSurfaceStyle } from '../constants/theme';
 import { Budget } from '../types';
 import { budgetRepository } from '../database/repositories/budgetRepository';
 import { formatCurrency } from '../utils/dateUtils';
@@ -14,7 +15,7 @@ interface Props {
 }
 
 export const BudgetCard: React.FC<Props> = ({ budget, onPress, onLongPress, refreshKey }) => {
-    const { colors } = useTheme();
+    const { colors, isDark } = useTheme();
     const [totalLimit, setTotalLimit] = useState(0);
     const [totalSpent, setTotalSpent] = useState(0);
 
@@ -32,14 +33,18 @@ export const BudgetCard: React.FC<Props> = ({ budget, onPress, onLongPress, refr
         }
     };
 
-    const progressPercent = totalLimit > 0 ? Math.min(totalSpent / totalLimit, 1.5) : 0;
-    const displayPercent = Math.min(progressPercent, 1);
-    const progressColor =
-        progressPercent > 1 ? colors.error : progressPercent > 0.75 ? colors.warning : colors.success;
+    const rawPercent = totalLimit > 0 ? Math.round((totalSpent / totalLimit) * 100) : 0;
+    const displayPercent = totalLimit > 0 ? Math.min(totalSpent / totalLimit, 1) : 0;
+    const isOver = totalLimit > 0 && totalSpent > totalLimit;
+    const isWarning = !isOver && totalLimit > 0 && totalSpent / totalLimit > 0.75;
+    const progressColor = isOver ? colors.error : isWarning ? colors.warning : colors.success;
+    const remaining = totalLimit - totalSpent;
+
+    const cardSurface = getCardSurfaceStyle(colors, isDark);
 
     return (
         <TouchableOpacity
-            style={[styles.card, { backgroundColor: colors.surface }]}
+            style={[styles.card, cardSurface]}
             onPress={onPress}
             onLongPress={onLongPress}
             activeOpacity={0.85}
@@ -52,23 +57,39 @@ export const BudgetCard: React.FC<Props> = ({ budget, onPress, onLongPress, refr
                     <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
                         {budget.title}
                     </Text>
-                    <View style={[styles.badge, { backgroundColor: colors.primaryLight + '20' }]}>
-                        <Text style={[styles.badgeText, { color: colors.primary }]}>
-                            {budget.type === 'monthly'
-                                ? 'Monthly'
-                                : budget.type === 'yearly'
-                                    ? 'Yearly'
-                                    : budget.reference_month
-                                        ? (() => {
-                                            const [y, m] = budget.reference_month.split('-');
-                                            const d = new Date(parseInt(y), parseInt(m) - 1);
-                                            return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-                                        })()
-                                        : 'One Time'}
-                        </Text>
+                    <View style={styles.badgesRow}>
+                        <View style={[styles.badge, { backgroundColor: colors.primaryLight + '20' }]}>
+                            <Text style={[styles.badgeText, { color: colors.primary }]}>
+                                {budget.type === 'monthly'
+                                    ? 'Monthly'
+                                    : budget.type === 'yearly'
+                                        ? 'Yearly'
+                                        : budget.reference_month
+                                            ? (() => {
+                                                const [y, m] = budget.reference_month.split('-');
+                                                const d = new Date(parseInt(y), parseInt(m) - 1);
+                                                return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+                                            })()
+                                            : 'One Time'}
+                            </Text>
+                        </View>
+                        <View style={[styles.badge, { backgroundColor: progressColor + '18' }]}>
+                            <Text style={[styles.badgeText, { color: progressColor }]}>
+                                {rawPercent}%
+                            </Text>
+                        </View>
                     </View>
                 </View>
-                <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
+                <View style={styles.rightCol}>
+                    <Text style={[styles.remainingText, { color: progressColor }]}>
+                        {isOver
+                            ? `-${formatCurrency(Math.abs(remaining))}`
+                            : `${formatCurrency(Math.max(remaining, 0))}`}
+                    </Text>
+                    <Text style={[styles.remainingSub, { color: colors.textMuted }]}>
+                        {isOver ? 'over' : 'left'}
+                    </Text>
+                </View>
             </View>
 
             {/* Progress Bar */}
@@ -85,7 +106,7 @@ export const BudgetCard: React.FC<Props> = ({ budget, onPress, onLongPress, refr
                     />
                 </View>
                 <View style={styles.amountsRow}>
-                    <Text style={[styles.spentText, { color: progressColor }]}>
+                    <Text style={[styles.spentText, { color: colors.textSecondary }]}>
                         {formatCurrency(totalSpent)} spent
                     </Text>
                     <Text style={[styles.limitText, { color: colors.textMuted }]}>
@@ -103,16 +124,11 @@ const styles = StyleSheet.create({
         marginBottom: 12,
         borderRadius: 16,
         padding: 16,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.1,
-        shadowRadius: 12,
-        elevation: 4,
     },
     headerRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 16,
+        marginBottom: 14,
     },
     iconContainer: {
         width: 44,
@@ -131,6 +147,11 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         marginBottom: 4,
     },
+    badgesRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
     badge: {
         alignSelf: 'flex-start',
         paddingHorizontal: 8,
@@ -142,6 +163,18 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         textTransform: 'uppercase',
         letterSpacing: 0.3,
+    },
+    rightCol: {
+        alignItems: 'flex-end',
+    },
+    remainingText: {
+        fontSize: 15,
+        fontWeight: '700',
+        fontVariant: ['tabular-nums'],
+    },
+    remainingSub: {
+        fontSize: 11,
+        fontWeight: '500',
     },
     progressSection: {
         gap: 8,
@@ -162,9 +195,11 @@ const styles = StyleSheet.create({
     spentText: {
         fontSize: 13,
         fontWeight: '600',
+        fontVariant: ['tabular-nums'],
     },
     limitText: {
         fontSize: 13,
         fontWeight: '500',
+        fontVariant: ['tabular-nums'],
     },
 });

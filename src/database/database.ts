@@ -53,6 +53,15 @@ export const initDatabase = async (): Promise<void> => {
         // Column already exists, ignore error
     }
 
+    // Create learned merchant categorization rules table
+    await database.execAsync(`
+        CREATE TABLE IF NOT EXISTS merchant_rules (
+            merchant_key TEXT PRIMARY KEY,
+            category TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+    `);
+
     console.log('Database initialized successfully');
 };
 
@@ -65,6 +74,7 @@ export const clearAllData = async (): Promise<void> => {
     await database.execAsync('DELETE FROM expenses;');
     await database.execAsync('DELETE FROM accounts;');
     await database.execAsync('DELETE FROM processed_sms_hashes;');
+    await database.execAsync('DELETE FROM merchant_rules;');
 
     // Reset auto-increment counters
     await database.execAsync("DELETE FROM sqlite_sequence WHERE name='expenses';");

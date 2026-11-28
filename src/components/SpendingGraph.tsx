@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, Dimensions } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
 import { useTheme } from '../context/ThemeContext';
+import { getCardSurfaceStyle } from '../constants/theme';
 import { formatCurrency } from '../utils/dateUtils';
 
 interface TrendData {
@@ -15,12 +16,13 @@ interface SpendingGraphProps {
 }
 
 export const SpendingGraph: React.FC<SpendingGraphProps> = ({ data, title }) => {
-    const { colors } = useTheme();
+    const { colors, isDark } = useTheme();
+    const cardSurface = getCardSurfaceStyle(colors, isDark);
     const screenWidth = Dimensions.get('window').width;
 
     if (!data || data.length === 0) {
         return (
-            <View style={[styles.container, { backgroundColor: colors.surface }]}>
+            <View style={[styles.container, cardSurface]}>
                 <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
                 <View style={styles.emptyContainer}>
                     <Text style={[styles.emptyText, { color: colors.textMuted }]}>
@@ -43,7 +45,7 @@ export const SpendingGraph: React.FC<SpendingGraphProps> = ({ data, title }) => 
     const totalAmount = data.reduce((sum, item) => sum + item.total, 0);
 
     return (
-        <View style={[styles.container, { backgroundColor: colors.surface }]}>
+        <View style={[styles.container, cardSurface]}>
             <View style={styles.headerRow}>
                 <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
                 <Text style={[styles.totalAmount, { color: colors.primary }]}>

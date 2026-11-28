@@ -15,8 +15,11 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { useTheme } from '../context/ThemeContext';
-import { ThemeToggle } from '../components/ThemeToggle';
+import { useTheme, ThemeMode } from '../context/ThemeContext';
+import { getCardSurfaceStyle } from '../constants/theme';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { CloudBackupSection } from '../components/CloudBackupSection';
+import { CsvDataSection } from '../components/CsvDataSection';
 import { notificationService } from '../services/notificationService';
 import {
     smsListenerService,
@@ -24,9 +27,10 @@ import {
     SMSScanDuration,
 } from '../services/smsListenerService';
 import { clearAllData } from '../database/database';
+import { appLockService } from '../services/appLockService';
 
 export const SettingsScreen: React.FC = () => {
-    const { colors } = useTheme();
+    const { colors, isDark, themeMode, setThemeMode } = useTheme();
     const [dailyReminder, setDailyReminder] = useState(true);
     const [weeklySummary, setWeeklySummary] = useState(true);
     const [notificationCount, setNotificationCount] = useState(0);
@@ -39,18 +43,18 @@ export const SettingsScreen: React.FC = () => {
     // SMS Sync state
     const [smsPermissionStatus, setSmsPermissionStatus] = useState<SMSPermissionStatus>({
         hasReadSmsPermission: false,
+        hasReceiveSmsPermission: false,
     });
     const [isRequestingPermission, setIsRequestingPermission] = useState(false);
-
-    // SMS Scan Duration state
+    const [autoTrackSms, setAutoTrackSms] = useState(true);
     const [scanDuration, setScanDuration] = useState<SMSScanDuration>('3months');
+    const [appLockEnabled, setAppLockEnabled] = useState(false);
 
     const loadNotificationStatus = useCallback(async () => {
         try {
             const scheduled = await notificationService.getScheduledNotifications();
             setNotificationCount(scheduled.length);
 
-            // Check which notifications are scheduled
             const hasDailyReminder = scheduled.some(n => n.identifier === 'daily-expense-reminder');
             const hasWeeklySummary = scheduled.some(n => n.identifier === 'weekly-expense-summary');
 
@@ -66,20 +70,53 @@ export const SettingsScreen: React.FC = () => {
         try {
             const permissions = await smsListenerService.checkSMSPermissions();
             setSmsPermissionStatus(permissions);
-            // Load scan duration setting
-            const duration = await smsListenerService.getScanDuration();
+            const [duration, autoTrack] = await Promise.all([
+                smsListenerService.getScanDuration(),
+                smsListenerService.getAutoTrackEnabled(),
+            ]);
             setScanDuration(duration);
+            setAutoTrackSms(autoTrack);
         } catch (error) {
             console.error('Failed to load SMS status:', error);
         }
+    }, []);
+
+    const loadAppLockStatus = useCallback(async () => {
+        const enabled = await appLockService.isEnabled();
+        setAppLockEnabled(enabled);
     }, []);
 
     useFocusEffect(
         useCallback(() => {
             loadNotificationStatus();
             loadSMSStatus();
-        }, [loadNotificationStatus, loadSMSStatus])
+            loadAppLockStatus();
+        }, [loadNotificationStatus, loadSMSStatus, loadAppLockStatus])
     );
+
+    const handleAppLockToggle = async (nextValue: boolean) => {
+        if (nextValue) {
+            const configured = await appLockService.isDeviceLockConfigured();
+            if (!configured) {
+                Alert.alert(
+                    'Device Lock Not Set',
+                    'Please set up a pattern, PIN, password, or fingerprint in your device Settings before enabling App Lock.'
+                );
+                return;
+            }
+            const result = await appLockService.authenticate('Verify device lock to enable App Lock');
+            if (result.success) {
+                await appLockService.setEnabled(true);
+                setAppLockEnabled(true);
+            }
+        } else {
+            const result = await appLockService.authenticate('Verify device lock to disable App Lock');
+            if (result.success) {
+                await appLockService.setEnabled(false);
+                setAppLockEnabled(false);
+            }
+        }
+    };
 
     const handleDailyReminderToggle = async (value: boolean) => {
         setDailyReminder(value);
@@ -100,7 +137,6 @@ export const SettingsScreen: React.FC = () => {
         }
         loadNotificationStatus();
     };
-
 
     const handleRequestSMSPermission = async () => {
         setIsRequestingPermission(true);
@@ -160,26 +196,102 @@ export const SettingsScreen: React.FC = () => {
         }
     };
 
+    const cardSurface = getCardSurfaceStyle(colors, isDark);
+
     return (
         <View style={[styles.container, { backgroundColor: colors.background }]}>
-            {/* Header */}
-            <View style={[styles.header, { backgroundColor: colors.surface }]}>
-                <Text style={[styles.headerTitle, { color: colors.text }]}>Settings</Text>
-                <ThemeToggle />
-            </View>
+            <ScreenHeader title="Settings" />
 
-            <ScrollView
-                style={styles.content}
-                showsVerticalScrollIndicator={false}
-            >
+            <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+                {/* Appearance Section */}
+                <View style={styles.section}>
+                    <Text style={[styles.sectionTitle, { color: colors.text }]}>Appearance</Text>
+                    <View style={[styles.card, cardSurface, styles.themeCard]}>
+                        {(['system', 'light', 'dark'] as ThemeMode[]).map((mode) => {
+                            const active = themeMode === mode;
+                            const iconName =
+                                mode === 'system'
+                                    ? 'phone-portrait-outline'
+                                    : mode === 'light'
+                                        ? 'sunny-outline'
+                                        : 'moon-outline';
+                            const label =
+                                mode === 'system' ? 'System' : mode === 'light' ? 'Light' : 'Dark';
+
+                            return (
+                                <TouchableOpacity
+                                    key={mode}
+                                    style={[
+                                        styles.themeOption,
+                                        active && {
+                                            backgroundColor: colors.primary + '18',
+                                            borderColor: colors.primary,
+                                        },
+                                        !active && { borderColor: colors.border },
+                                    ]}
+                                    onPress={() => setThemeMode(mode)}
+                                >
+                                    <Ionicons
+                                        name={iconName}
+                                        size={18}
+                                        color={active ? colors.primary : colors.textSecondary}
+                                    />
+                                    <Text
+                                        style={[
+                                            styles.themeOptionText,
+                                            { color: active ? colors.primary : colors.text },
+                                        ]}
+                                    >
+                                        {label}
+                                    </Text>
+                                </TouchableOpacity>
+                            );
+                        })}
+                    </View>
+                </View>
+
+                {/* Security Section */}
+                <View style={styles.section}>
+                    <Text style={[styles.sectionTitle, { color: colors.text }]}>Security</Text>
+                    <View style={[styles.card, cardSurface]}>
+                        <View style={styles.settingRow}>
+                            <View style={styles.settingInfo}>
+                                <View style={[styles.iconBox, { backgroundColor: colors.primary + '20' }]}>
+                                    <Ionicons name="lock-closed" size={20} color={colors.primary} />
+                                </View>
+                                <View style={styles.settingText}>
+                                    <Text style={[styles.settingLabel, { color: colors.text }]}>
+                                        App Lock
+                                    </Text>
+                                    <Text style={[styles.settingDescription, { color: colors.textMuted }]}>
+                                        Use device pattern, PIN, or fingerprint
+                                    </Text>
+                                </View>
+                            </View>
+                            <Switch
+                                value={appLockEnabled}
+                                onValueChange={handleAppLockToggle}
+                                trackColor={{ false: colors.border, true: colors.primary + '50' }}
+                                thumbColor={appLockEnabled ? colors.primary : colors.textMuted}
+                            />
+                        </View>
+                    </View>
+                </View>
+
+                {/* Cloud Backup & CSV Data */}
+                <CloudBackupSection />
+                <CsvDataSection />
+
                 {/* Notifications Section */}
                 <View style={styles.section}>
-                    <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                        Notifications
-                    </Text>
+                    <View style={styles.sectionHeaderRow}>
+                        <Text style={[styles.sectionTitle, { color: colors.text }]}>Notifications</Text>
+                        <Text style={[styles.sectionMeta, { color: colors.textMuted }]}>
+                            {notificationCount} scheduled
+                        </Text>
+                    </View>
 
-                    <View style={[styles.card, { backgroundColor: colors.surface }]}>
-                        {/* Daily Reminder */}
+                    <View style={[styles.card, cardSurface]}>
                         <View style={styles.settingRow}>
                             <View style={styles.settingInfo}>
                                 <View style={[styles.iconBox, { backgroundColor: colors.primary + '20' }]}>
@@ -204,7 +316,6 @@ export const SettingsScreen: React.FC = () => {
 
                         <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
-                        {/* Weekly Summary */}
                         <View style={styles.settingRow}>
                             <View style={styles.settingInfo}>
                                 <View style={[styles.iconBox, { backgroundColor: colors.success + '20' }]}>
@@ -226,25 +337,28 @@ export const SettingsScreen: React.FC = () => {
                                 thumbColor={weeklySummary ? colors.success : colors.textMuted}
                             />
                         </View>
-                    </View>
 
-                    {/* Notification Status */}
-                    <View style={[styles.statusBanner, { backgroundColor: colors.primary + '10' }]}>
-                        <Ionicons name="information-circle" size={18} color={colors.primary} />
-                        <Text style={[styles.statusText, { color: colors.primary }]}>
-                            {notificationCount} notification{notificationCount !== 1 ? 's' : ''} scheduled
-                        </Text>
+                        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+                        <View style={styles.quickTestRow}>
+                            <TouchableOpacity style={styles.quickTestBtn} onPress={handleTestNotification}>
+                                <Ionicons name="paper-plane-outline" size={15} color={colors.primary} />
+                                <Text style={[styles.quickTestText, { color: colors.primary }]}>Send Test</Text>
+                            </TouchableOpacity>
+                            <View style={[styles.verticalDivider, { backgroundColor: colors.border }]} />
+                            <TouchableOpacity style={styles.quickTestBtn} onPress={handleSendWeeklySummary}>
+                                <Ionicons name="bar-chart-outline" size={15} color={colors.primary} />
+                                <Text style={[styles.quickTestText, { color: colors.primary }]}>Preview Weekly</Text>
+                            </TouchableOpacity>
+                        </View>
                     </View>
                 </View>
 
                 {/* SMS Auto-Track Section - Android Only */}
                 {Platform.OS === 'android' && (
                     <View style={styles.section}>
-                        <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                            SMS Sync
-                        </Text>
-                        <View style={[styles.card, { backgroundColor: colors.surface }]}>
-                            {/* SMS Permission Status */}
+                        <Text style={[styles.sectionTitle, { color: colors.text }]}>SMS Sync</Text>
+                        <View style={[styles.card, cardSurface]}>
                             <View style={styles.settingRow}>
                                 <View style={styles.settingInfo}>
                                     <View style={[styles.iconBox, { backgroundColor: '#EC489920' }]}>
@@ -255,13 +369,17 @@ export const SettingsScreen: React.FC = () => {
                                             SMS Permission
                                         </Text>
                                         <Text style={[styles.settingDescription, { color: colors.textMuted }]}>
-                                            {smsPermissionStatus.hasReadSmsPermission
-                                                ? '✓ Granted'
-                                                : 'Required for syncing expenses'}
+                                            {smsPermissionStatus.hasReadSmsPermission &&
+                                            smsPermissionStatus.hasReceiveSmsPermission
+                                                ? 'Granted (Sync & Auto-track)'
+                                                : smsPermissionStatus.hasReadSmsPermission
+                                                    ? 'Read only (Grant for Auto-track)'
+                                                    : 'Required for syncing expenses'}
                                         </Text>
                                     </View>
                                 </View>
-                                {!smsPermissionStatus.hasReadSmsPermission && (
+                                {(!smsPermissionStatus.hasReadSmsPermission ||
+                                    !smsPermissionStatus.hasReceiveSmsPermission) && (
                                     <TouchableOpacity
                                         style={[styles.grantButton, { backgroundColor: '#EC4899' }]}
                                         onPress={handleRequestSMSPermission}
@@ -278,7 +396,33 @@ export const SettingsScreen: React.FC = () => {
 
                             <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
-                            {/* SMS Scan Duration */}
+                            <View style={styles.settingRow}>
+                                <View style={styles.settingInfo}>
+                                    <View style={[styles.iconBox, { backgroundColor: '#10B98120' }]}>
+                                        <Ionicons name="flash" size={20} color="#10B981" />
+                                    </View>
+                                    <View style={styles.settingText}>
+                                        <Text style={[styles.settingLabel, { color: colors.text }]}>
+                                            Auto-track Incoming SMS
+                                        </Text>
+                                        <Text style={[styles.settingDescription, { color: colors.textMuted }]}>
+                                            Automatically log expenses on SMS arrival
+                                        </Text>
+                                    </View>
+                                </View>
+                                <Switch
+                                    value={autoTrackSms}
+                                    onValueChange={async (value) => {
+                                        setAutoTrackSms(value);
+                                        await smsListenerService.setAutoTrackEnabled(value);
+                                    }}
+                                    trackColor={{ false: colors.border, true: colors.primary + '80' }}
+                                    thumbColor={autoTrackSms ? colors.primary : '#F3F4F6'}
+                                />
+                            </View>
+
+                            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
                             <View style={styles.settingRow}>
                                 <View style={styles.settingInfo}>
                                     <View style={[styles.iconBox, { backgroundColor: '#6366F120' }]}>
@@ -289,19 +433,18 @@ export const SettingsScreen: React.FC = () => {
                                             Scan Duration
                                         </Text>
                                         <Text style={[styles.settingDescription, { color: colors.textMuted }]}>
-                                            How far back to scan SMS on refresh
+                                            How far back to scan SMS on sync
                                         </Text>
                                     </View>
                                 </View>
                             </View>
-                            {/* Duration Options */}
                             <View style={styles.durationOptions}>
                                 {(['today', '3months', 'thisYear', 'allTime'] as SMSScanDuration[]).map((option) => {
                                     const labels: Record<SMSScanDuration, string> = {
-                                        'today': 'Today',
-                                        '3months': 'Last 3 Months',
-                                        'thisYear': 'This Year',
-                                        'allTime': 'All Time',
+                                        today: 'Today',
+                                        '3months': '3 Months',
+                                        thisYear: 'This Year',
+                                        allTime: 'All Time',
                                     };
                                     const isSelected = scanDuration === option;
                                     return (
@@ -309,17 +452,23 @@ export const SettingsScreen: React.FC = () => {
                                             key={option}
                                             style={[
                                                 styles.durationOption,
-                                                { backgroundColor: isSelected ? colors.primary : colors.surfaceVariant },
+                                                {
+                                                    backgroundColor: isSelected
+                                                        ? colors.primary
+                                                        : colors.surfaceVariant,
+                                                },
                                             ]}
                                             onPress={async () => {
                                                 setScanDuration(option);
                                                 await smsListenerService.setScanDuration(option);
                                             }}
                                         >
-                                            <Text style={[
-                                                styles.durationOptionText,
-                                                { color: isSelected ? '#FFFFFF' : colors.text },
-                                            ]}>
+                                            <Text
+                                                style={[
+                                                    styles.durationOptionText,
+                                                    { color: isSelected ? '#FFFFFF' : colors.text },
+                                                ]}
+                                            >
                                                 {labels[option]}
                                             </Text>
                                         </TouchableOpacity>
@@ -327,82 +476,21 @@ export const SettingsScreen: React.FC = () => {
                                 })}
                             </View>
                         </View>
-                        {/* Supported Banks Info */}
-                        <View style={[styles.statusBanner, { backgroundColor: colors.success + '10' }]}>
-                            <Ionicons name="checkmark-circle" size={18} color={colors.success} />
-                            <Text style={[styles.statusText, { color: colors.success }]}>
-                                Supported: HDFC, ICICI, SBI, Canara, IOB, Indian Bank
-                            </Text>
-                        </View>
-                        {/* SMS Info Note */}
-                        <View style={[styles.statusBanner, { backgroundColor: colors.warning + '10', marginTop: 8 }]}>
-                            <Ionicons name="information-circle" size={18} color={colors.warning} />
-                            <Text style={[styles.statusText, { color: colors.warning }]}>
-                                Expenses are created with "Others" category
-                            </Text>
-                        </View>
+                        <Text style={[styles.smsFootnote, { color: colors.textMuted }]}>
+                            Supported: HDFC, ICICI, SBI, Canara, IOB, Indian Bank. Unmatched merchants default to "Others".
+                        </Text>
                     </View>
                 )}
 
-
-                {/* Test Section */}
-                <View style={styles.section}>
-                    <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                        Test Notifications
-                    </Text>
-
-                    <View style={[styles.card, { backgroundColor: colors.surface }]}>
-                        <TouchableOpacity
-                            style={styles.actionRow}
-                            onPress={handleTestNotification}
-                        >
-                            <View style={styles.settingInfo}>
-                                <View style={[styles.iconBox, { backgroundColor: '#F59E0B20' }]}>
-                                    <Ionicons name="paper-plane" size={20} color="#F59E0B" />
-                                </View>
-                                <View style={styles.settingText}>
-                                    <Text style={[styles.settingLabel, { color: colors.text }]}>
-                                        Send Test Notification
-                                    </Text>
-                                    <Text style={[styles.settingDescription, { color: colors.textMuted }]}>
-                                        Verify notifications are working
-                                    </Text>
-                                </View>
-                            </View>
-                            <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
-                        </TouchableOpacity>
-
-                        <View style={[styles.divider, { backgroundColor: colors.border }]} />
-
-                        <TouchableOpacity
-                            style={styles.actionRow}
-                            onPress={handleSendWeeklySummary}
-                        >
-                            <View style={styles.settingInfo}>
-                                <View style={[styles.iconBox, { backgroundColor: '#8B5CF620' }]}>
-                                    <Ionicons name="bar-chart" size={20} color="#8B5CF6" />
-                                </View>
-                                <View style={styles.settingText}>
-                                    <Text style={[styles.settingLabel, { color: colors.text }]}>
-                                        Preview Weekly Summary
-                                    </Text>
-                                    <Text style={[styles.settingDescription, { color: colors.textMuted }]}>
-                                        See your weekly spending now
-                                    </Text>
-                                </View>
-                            </View>
-                            <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
-                        </TouchableOpacity>
-                    </View>
-                </View>
-
                 {/* Danger Zone */}
                 <View style={styles.section}>
-                    <Text style={[styles.sectionTitle, { color: colors.error }]}>
-                        Danger Zone
-                    </Text>
-
-                    <View style={[styles.dangerCard, { backgroundColor: colors.surface, borderColor: colors.error + '30' }]}>
+                    <Text style={[styles.sectionTitle, { color: colors.error }]}>Danger Zone</Text>
+                    <View
+                        style={[
+                            styles.dangerCard,
+                            { backgroundColor: colors.surface, borderColor: colors.error + '40' },
+                        ]}
+                    >
                         <View style={styles.dangerContent}>
                             <View style={[styles.iconBox, { backgroundColor: colors.error + '20' }]}>
                                 <Ionicons name="warning" size={20} color={colors.error} />
@@ -417,7 +505,10 @@ export const SettingsScreen: React.FC = () => {
                             </View>
                         </View>
                         <TouchableOpacity
-                            style={[styles.eraseButton, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
+                            style={[
+                                styles.eraseButton,
+                                { backgroundColor: colors.error + '15', borderColor: colors.error },
+                            ]}
                             onPress={() => setShowEraseModal(true)}
                         >
                             <Ionicons name="trash" size={16} color={colors.error} />
@@ -426,76 +517,29 @@ export const SettingsScreen: React.FC = () => {
                     </View>
                 </View>
 
-                {/* Privacy & Data Section */}
+                {/* Privacy & About Footer */}
                 <View style={styles.section}>
-                    <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                        Privacy & Data
-                    </Text>
-
-                    <View style={[styles.card, { backgroundColor: colors.surface }]}>
-                        <View style={styles.privacyRow}>
-                            <View style={[styles.iconBox, { backgroundColor: colors.success + '20' }]}>
-                                <Ionicons name="shield-checkmark" size={20} color={colors.success} />
+                    <Text style={[styles.sectionTitle, { color: colors.text }]}>About & Privacy</Text>
+                    <View style={[styles.card, cardSurface]}>
+                        <View style={styles.settingRow}>
+                            <View style={styles.settingInfo}>
+                                <View style={[styles.iconBox, { backgroundColor: colors.success + '20' }]}>
+                                    <Ionicons name="shield-checkmark" size={20} color={colors.success} />
+                                </View>
+                                <View style={styles.settingText}>
+                                    <Text style={[styles.settingLabel, { color: colors.text }]}>
+                                        Local-First Privacy
+                                    </Text>
+                                    <Text style={[styles.settingDescription, { color: colors.textMuted }]}>
+                                        Data stays on your device unless you manually run Cloud Backup.
+                                    </Text>
+                                </View>
                             </View>
-                            <View style={styles.settingText}>
-                                <Text style={[styles.settingLabel, { color: colors.text }]}>
-                                    Your Data Stays Private
-                                </Text>
-                                <Text style={[styles.settingDescription, { color: colors.textMuted }]}>
-                                    All your data is stored locally on your device only. No data is sent to any server.
-                                </Text>
-                            </View>
-                        </View>
-
-                        <View style={[styles.divider, { backgroundColor: colors.border }]} />
-
-                        <View style={styles.privacyRow}>
-                            <View style={[styles.iconBox, { backgroundColor: colors.warning + '20' }]}>
-                                <Ionicons name="phone-portrait-outline" size={20} color={colors.warning} />
-                            </View>
-                            <View style={styles.settingText}>
-                                <Text style={[styles.settingLabel, { color: colors.text }]}>
-                                    Device-Only Storage
-                                </Text>
-                                <Text style={[styles.settingDescription, { color: colors.textMuted }]}>
-                                    If you uninstall this app, all your data will be permanently deleted from your device.
-                                </Text>
-                            </View>
-                        </View>
-
-                        <View style={[styles.divider, { backgroundColor: colors.border }]} />
-
-                        <View style={styles.privacyRow}>
-                            <View style={[styles.iconBox, { backgroundColor: colors.primary + '20' }]}>
-                                <Ionicons name="download-outline" size={20} color={colors.primary} />
-                            </View>
-                            <View style={styles.settingText}>
-                                <Text style={[styles.settingLabel, { color: colors.text }]}>
-                                    Export Your Data
-                                </Text>
-                                <Text style={[styles.settingDescription, { color: colors.textMuted }]}>
-                                    Use the CSV export feature in the Accounts screen to backup your data regularly.
-                                </Text>
-                            </View>
-                        </View>
-                    </View>
-                </View>
-
-                {/* App Info */}
-                <View style={styles.section}>
-                    <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                        About
-                    </Text>
-
-                    <View style={[styles.card, { backgroundColor: colors.surface }]}>
-                        <View style={styles.infoRow}>
-                            <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Version</Text>
-                            <Text style={[styles.infoValue, { color: colors.text }]}>1.0.0</Text>
                         </View>
                         <View style={[styles.divider, { backgroundColor: colors.border }]} />
                         <View style={styles.infoRow}>
-                            <Text style={[styles.infoLabel, { color: colors.textMuted }]}>App Name</Text>
-                            <Text style={[styles.infoValue, { color: colors.text }]}>Mark My Expense</Text>
+                            <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Mark My Expense</Text>
+                            <Text style={[styles.infoValue, { color: colors.text }]}>v2.0.0</Text>
                         </View>
                     </View>
                 </View>
@@ -515,14 +559,16 @@ export const SettingsScreen: React.FC = () => {
             >
                 <View style={styles.modalOverlay}>
                     <SafeAreaView style={[styles.modalContent, { backgroundColor: colors.background }]}>
-                        <View style={styles.modalHeader}>
+                        <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
                             <Text style={[styles.modalTitle, { color: colors.error }]}>
-                                ⚠️ Erase All Data
+                                Erase All Data
                             </Text>
-                            <TouchableOpacity onPress={() => {
-                                setShowEraseModal(false);
-                                setDeleteConfirmText('');
-                            }}>
+                            <TouchableOpacity
+                                onPress={() => {
+                                    setShowEraseModal(false);
+                                    setDeleteConfirmText('');
+                                }}
+                            >
                                 <Ionicons name="close" size={24} color={colors.text} />
                             </TouchableOpacity>
                         </View>
@@ -536,34 +582,23 @@ export const SettingsScreen: React.FC = () => {
                             </View>
 
                             <Text style={[styles.eraseDescription, { color: colors.text }]}>
-                                This will permanently delete:
+                                This will permanently delete all your accounts, expenses, and budgets from this device.
                             </Text>
-                            <View style={styles.deleteList}>
-                                <Text style={[styles.deleteItem, { color: colors.textSecondary }]}>
-                                    • All your accounts
-                                </Text>
-                                <Text style={[styles.deleteItem, { color: colors.textSecondary }]}>
-                                    • All your expense records
-                                </Text>
-                            </View>
-
-                            <View style={[styles.backupWarningBox, { backgroundColor: colors.warning + '15', borderColor: colors.warning + '40' }]}>
-                                <Ionicons name="cloud-offline-outline" size={20} color={colors.warning} />
-                                <Text style={[styles.backupWarningText, { color: colors.warning }]}>
-                                    Data cannot be restored if you haven't taken a backup using CSV export.
-                                </Text>
-                            </View>
 
                             <View style={styles.inputSection}>
                                 <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
                                     Type DELETE to confirm
                                 </Text>
                                 <TextInput
-                                    style={[styles.textInput, {
-                                        backgroundColor: colors.surfaceVariant,
-                                        borderColor: deleteConfirmText === 'DELETE' ? colors.error : colors.border,
-                                        color: colors.text,
-                                    }]}
+                                    style={[
+                                        styles.textInput,
+                                        {
+                                            backgroundColor: colors.surface,
+                                            borderColor:
+                                                deleteConfirmText === 'DELETE' ? colors.error : colors.border,
+                                            color: colors.text,
+                                        },
+                                    ]}
                                     value={deleteConfirmText}
                                     onChangeText={setDeleteConfirmText}
                                     placeholder="DELETE"
@@ -587,7 +622,10 @@ export const SettingsScreen: React.FC = () => {
                             <TouchableOpacity
                                 style={[
                                     styles.eraseConfirmButton,
-                                    { backgroundColor: deleteConfirmText === 'DELETE' ? colors.error : colors.textMuted }
+                                    {
+                                        backgroundColor:
+                                            deleteConfirmText === 'DELETE' ? colors.error : colors.textMuted,
+                                    },
                                 ]}
                                 onPress={handleEraseAllData}
                                 disabled={deleteConfirmText !== 'DELETE' || isErasing}
@@ -613,44 +651,53 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
     },
-    header: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingTop: 60,
-        paddingBottom: 16,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 8,
-        elevation: 2,
-    },
-    headerTitle: {
-        fontSize: 28,
-        fontWeight: '700',
-    },
     content: {
         flex: 1,
     },
     section: {
-        marginTop: 24,
+        marginTop: 20,
         paddingHorizontal: 16,
     },
+    sectionHeaderRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 10,
+        paddingHorizontal: 4,
+    },
     sectionTitle: {
-        fontSize: 16,
+        fontSize: 15,
         fontWeight: '600',
-        marginBottom: 12,
+        marginBottom: 10,
         marginLeft: 4,
+    },
+    sectionMeta: {
+        fontSize: 12,
+        fontWeight: '500',
+        marginBottom: 10,
     },
     card: {
         borderRadius: 16,
         overflow: 'hidden',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.08,
-        shadowRadius: 8,
-        elevation: 3,
+    },
+    themeCard: {
+        flexDirection: 'row',
+        padding: 10,
+        gap: 8,
+    },
+    themeOption: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 10,
+        borderRadius: 10,
+        borderWidth: 1.5,
+        gap: 6,
+    },
+    themeOptionText: {
+        fontSize: 13,
+        fontWeight: '600',
     },
     dangerCard: {
         borderRadius: 16,
@@ -666,12 +713,6 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     settingRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: 16,
-    },
-    actionRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
@@ -705,17 +746,47 @@ const styles = StyleSheet.create({
         height: 1,
         marginHorizontal: 16,
     },
-    statusBanner: {
+    quickTestRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        padding: 12,
-        borderRadius: 10,
-        marginTop: 12,
+    },
+    quickTestBtn: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 12,
+        gap: 6,
+    },
+    quickTestText: {
+        fontSize: 13,
+        fontWeight: '600',
+    },
+    verticalDivider: {
+        width: 1,
+        height: 20,
+    },
+    durationOptions: {
+        flexDirection: 'row',
+        paddingHorizontal: 16,
+        paddingBottom: 16,
         gap: 8,
     },
-    statusText: {
-        fontSize: 13,
-        fontWeight: '500',
+    durationOption: {
+        flex: 1,
+        paddingVertical: 9,
+        borderRadius: 10,
+        alignItems: 'center',
+    },
+    durationOptionText: {
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    smsFootnote: {
+        fontSize: 12,
+        marginTop: 8,
+        marginHorizontal: 4,
+        lineHeight: 17,
     },
     eraseButton: {
         flexDirection: 'row',
@@ -757,28 +828,8 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
     bottomPadding: {
-        height: 120,
+        height: 40,
     },
-    privacyRow: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        padding: 16,
-    },
-    backupWarningBox: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        padding: 12,
-        borderRadius: 10,
-        borderWidth: 1,
-        marginTop: 8,
-        gap: 10,
-    },
-    backupWarningText: {
-        fontSize: 13,
-        fontWeight: '500',
-        flex: 1,
-    },
-    // Modal styles
     modalOverlay: {
         flex: 1,
         backgroundColor: 'rgba(0, 0, 0, 0.5)',
@@ -795,7 +846,6 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         padding: 20,
         borderBottomWidth: 1,
-        borderBottomColor: 'rgba(0,0,0,0.1)',
     },
     modalTitle: {
         fontSize: 18,
@@ -804,36 +854,23 @@ const styles = StyleSheet.create({
     modalBody: {
         padding: 20,
     },
-    modalFooter: {
-        flexDirection: 'row',
-        padding: 20,
-        gap: 12,
-    },
     warningBox: {
         flexDirection: 'row',
         alignItems: 'center',
-        padding: 16,
+        padding: 14,
         borderRadius: 12,
-        marginBottom: 20,
         gap: 12,
+        marginBottom: 16,
     },
     warningText: {
-        fontSize: 16,
+        fontSize: 14,
         fontWeight: '600',
         flex: 1,
     },
     eraseDescription: {
-        fontSize: 15,
-        fontWeight: '500',
-        marginBottom: 12,
-    },
-    deleteList: {
-        marginBottom: 20,
-    },
-    deleteItem: {
         fontSize: 14,
-        marginBottom: 6,
-        marginLeft: 8,
+        lineHeight: 20,
+        marginBottom: 20,
     },
     inputSection: {
         marginBottom: 16,
@@ -846,54 +883,39 @@ const styles = StyleSheet.create({
         marginBottom: 8,
     },
     textInput: {
-        padding: 14,
         borderRadius: 12,
         borderWidth: 1,
-        fontSize: 18,
-        fontWeight: '600',
-        letterSpacing: 2,
-        textAlign: 'center',
+        padding: 14,
+        fontSize: 16,
+    },
+    modalFooter: {
+        flexDirection: 'row',
+        padding: 20,
+        gap: 12,
     },
     cancelButton: {
         flex: 1,
-        padding: 16,
+        padding: 14,
         borderRadius: 12,
         borderWidth: 1,
         alignItems: 'center',
     },
     cancelButtonText: {
-        fontSize: 16,
+        fontSize: 15,
         fontWeight: '600',
     },
     eraseConfirmButton: {
         flex: 1,
-        padding: 16,
-        borderRadius: 12,
         flexDirection: 'row',
+        padding: 14,
+        borderRadius: 12,
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 8,
+        gap: 6,
     },
     eraseConfirmButtonText: {
         color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: '600',
-    },
-    durationOptions: {
-        flexDirection: 'row',
-        paddingHorizontal: 16,
-        paddingBottom: 16,
-        gap: 8,
-    },
-    durationOption: {
-        flex: 1,
-        paddingVertical: 10,
-        paddingHorizontal: 12,
-        borderRadius: 10,
-        alignItems: 'center',
-    },
-    durationOptionText: {
-        fontSize: 12,
+        fontSize: 15,
         fontWeight: '600',
     },
 });

@@ -1,14 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import {
     View,
     Text,
     StyleSheet,
     TouchableOpacity,
+    ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
-import { formatDate, formatDateShort } from '../utils/dateUtils';
+import { formatDateShort } from '../utils/dateUtils';
 
 interface DateRangePickerProps {
     startDate: Date;
@@ -82,35 +83,67 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
         onEndDateChange(today);
     };
 
+    const activePreset = useMemo(() => {
+        const today = new Date();
+        if (endDate.toDateString() !== today.toDateString()) return null;
+
+        const weekStart = new Date();
+        weekStart.setDate(today.getDate() - 7);
+        if (startDate.toDateString() === weekStart.toDateString()) return 'week';
+
+        const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+        if (startDate.toDateString() === monthStart.toDateString()) return 'month';
+
+        const threeMonthsStart = new Date(today.getFullYear(), today.getMonth() - 2, 1);
+        if (startDate.toDateString() === threeMonthsStart.toDateString()) return '3months';
+
+        const allStart = new Date(2020, 0, 1);
+        if (startDate.toDateString() === allStart.toDateString()) return 'all';
+
+        return null;
+    }, [startDate, endDate]);
+
     return (
         <View style={styles.container}>
             {/* Preset Buttons */}
-            <View style={styles.presets}>
-                <TouchableOpacity
-                    style={[styles.presetButton, { backgroundColor: colors.surfaceVariant }]}
-                    onPress={() => setPreset('week')}
-                >
-                    <Text style={[styles.presetText, { color: colors.text }]}>7 Days</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                    style={[styles.presetButton, { backgroundColor: colors.surfaceVariant }]}
-                    onPress={() => setPreset('month')}
-                >
-                    <Text style={[styles.presetText, { color: colors.text }]}>This Month</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                    style={[styles.presetButton, { backgroundColor: colors.surfaceVariant }]}
-                    onPress={() => setPreset('3months')}
-                >
-                    <Text style={[styles.presetText, { color: colors.text }]}>Last 3 Months</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                    style={[styles.presetButton, { backgroundColor: colors.surfaceVariant, opacity: 0.7 }]}
-                    onPress={() => setPreset('all')}
-                >
-                    <Text style={[styles.presetText, { color: colors.text }]}>All Time</Text>
-                </TouchableOpacity>
-            </View>
+            <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.presets}
+            >
+                {(
+                    [
+                        { key: 'week', label: '7 Days' },
+                        { key: 'month', label: 'This Month' },
+                        { key: '3months', label: 'Last 3 Months' },
+                        { key: 'all', label: 'All Time' },
+                    ] as const
+                ).map((preset) => {
+                    const isActive = activePreset === preset.key;
+                    return (
+                        <TouchableOpacity
+                            key={preset.key}
+                            style={[
+                                styles.presetButton,
+                                {
+                                    backgroundColor: isActive ? colors.primary : colors.surfaceVariant,
+                                    borderColor: isActive ? colors.primary : colors.border,
+                                },
+                            ]}
+                            onPress={() => setPreset(preset.key)}
+                        >
+                            <Text
+                                style={[
+                                    styles.presetText,
+                                    { color: isActive ? '#FFFFFF' : colors.text },
+                                ]}
+                            >
+                                {preset.label}
+                            </Text>
+                        </TouchableOpacity>
+                    );
+                })}
+            </ScrollView>
 
             {/* Date Range Selector */}
             <View style={styles.dateRange}>
@@ -183,9 +216,10 @@ const styles = StyleSheet.create({
         marginBottom: 12,
     },
     presetButton: {
-        paddingHorizontal: 12,
+        paddingHorizontal: 14,
         paddingVertical: 8,
         borderRadius: 20,
+        borderWidth: 1,
     },
     presetText: {
         fontSize: 12,

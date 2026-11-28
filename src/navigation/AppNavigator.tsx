@@ -1,6 +1,7 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { DashboardScreen } from '../screens/DashboardScreen';
 import { ExpensesScreen } from '../screens/ExpensesScreen';
@@ -12,23 +13,31 @@ const Tab = createBottomTabNavigator();
 
 export const AppNavigator: React.FC = () => {
     const { colors } = useTheme();
+    const insets = useSafeAreaInsets();
+    const bottomInset = Math.max(insets.bottom, 8);
 
     return (
         <Tab.Navigator
             screenOptions={({ route }) => ({
                 headerShown: false,
                 tabBarShowLabel: true,
+                tabBarLabelStyle: {
+                    fontSize: 11,
+                    fontWeight: '600',
+                    marginTop: 2,
+                },
                 tabBarStyle: {
-                    borderTopWidth: 0,
-                    elevation: 10,
-                    backgroundColor: colors.surface,
-                    height: 80,
+                    borderTopWidth: 1,
+                    borderTopColor: colors.border,
+                    elevation: 0,
+                    backgroundColor: colors.tabBar,
+                    height: 58 + bottomInset,
                     paddingTop: 8,
-                    paddingBottom: 12,
+                    paddingBottom: bottomInset,
                 },
                 tabBarActiveTintColor: colors.primary,
                 tabBarInactiveTintColor: colors.tabBarInactive,
-                tabBarIcon: ({ focused, color, size }) => {
+                tabBarIcon: ({ focused, color }) => {
                     let iconName: keyof typeof Ionicons.glyphMap;
 
                     switch (route.name) {
@@ -51,7 +60,7 @@ export const AppNavigator: React.FC = () => {
                             iconName = 'home-outline';
                     }
 
-                    return <Ionicons name={iconName} size={26} color={color} />;
+                    return <Ionicons name={iconName} size={22} color={color} />;
                 },
             })}
         >
@@ -63,4 +72,3 @@ export const AppNavigator: React.FC = () => {
         </Tab.Navigator>
     );
 };
-

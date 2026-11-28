@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import {
     View,
     Text,
@@ -9,97 +9,57 @@ import {
     Modal,
     Alert,
     ActivityIndicator,
-    SafeAreaView,
     ScrollView,
-    Platform,
     Image,
     KeyboardAvoidingView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
-import * as Sharing from 'expo-sharing';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
-import { ThemeToggle } from '../components/ThemeToggle';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { AccountExpensesModal } from '../components/AccountExpensesModal';
+import { AddExpenseModal } from '../components/AddExpenseModal';
+import { getCardSurfaceStyle } from '../constants/theme';
 import { accountRepository } from '../database/repositories/accountRepository';
 import { expenseRepository } from '../database/repositories/expenseRepository';
-
-import { Account } from '../types';
-import { exportToCSV, parseCSV, mapCategoryNameToId } from '../utils/csvUtils';
-import { formatDate } from '../utils/dateUtils';
+import { Account, AccountSummary, ExpenseWithAccount } from '../types';
+import { formatCurrency, getStartOfMonth, getToday } from '../utils/dateUtils';
 import { getBankIcon, BANK_ICON_OPTIONS } from '../utils/bankIcons';
+import { learnMerchantRule } from '../services/categorizerService';
 
 export const AccountsScreen: React.FC = () => {
-    const { colors } = useTheme();
+    const { colors, isDark } = useTheme();
+    const insets = useSafeAreaInsets();
     const [loading, setLoading] = useState(true);
     const [accounts, setAccounts] = useState<Account[]>([]);
-    const [showAddModal, setShowAddModal] = useState(false);
-    const [showExportModal, setShowExportModal] = useState(false);
-    const [showEditModal, setShowEditModal] = useState(false);
+    const [accountSpends, setAccountSpends] = useState<AccountSummary[]>([]);
+
+    // Unified Add/Edit Modal State
+    const [showAccountModal, setShowAccountModal] = useState(false);
     const [editingAccount, setEditingAccount] = useState<Account | null>(null);
-    const [editAccountName, setEditAccountName] = useState('');
-    const [editAccountType, setEditAccountType] = useState<'bank' | 'card'>('bank');
-    const [editAccountIcon, setEditAccountIcon] = useState<string | null>(null);
-    const [newAccountName, setNewAccountName] = useState('');
+    const [accountName, setAccountName] = useState('');
     const [accountType, setAccountType] = useState<'bank' | 'card'>('bank');
     const [accountIcon, setAccountIcon] = useState<string | null>(null);
-    const [isExporting, setIsExporting] = useState(false);
-    const [isImporting, setIsImporting] = useState(false);
 
-    // Export date range
-    const [exportStartDate, setExportStartDate] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
-    const [exportEndDate, setExportEndDate] = useState(new Date());
-    const [showStartPicker, setShowStartPicker] = useState(false);
-    const [showEndPicker, setShowEndPicker] = useState(false);
-    const [selectedPreset, setSelectedPreset] = useState<string>('thisMonth');
+    // Account Expenses Modal State
+    const [selectedAccountSummary, setSelectedAccountSummary] = useState<AccountSummary | null>(null);
+    const [accountExpenses, setAccountExpenses] = useState<ExpenseWithAccount[]>([]);
+    const [accountExpensesLoading, setAccountExpensesLoading] = useState(false);
+    const [showAccountExpensesModal, setShowAccountExpensesModal] = useState(false);
 
-    // Date range presets
-    const datePresets = [
-        { key: 'thisMonth', label: 'This Month' },
-        { key: 'last3Months', label: 'Last 3 Months' },
-        { key: 'thisYear', label: 'This Year' },
-        { key: 'lastYear', label: 'Last Year' },
-        { key: 'allTime', label: 'All Time' },
-        { key: 'custom', label: 'Custom Range' },
-    ];
-
-    const applyPreset = (preset: string) => {
-        const now = new Date();
-        let start: Date;
-        let end: Date = new Date();
-
-        switch (preset) {
-            case 'thisMonth':
-                start = new Date(now.getFullYear(), now.getMonth(), 1);
-                break;
-            case 'last3Months':
-                start = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-                break;
-            case 'thisYear':
-                start = new Date(now.getFullYear(), 0, 1);
-                break;
-            case 'lastYear':
-                start = new Date(now.getFullYear() - 1, 0, 1);
-                end = new Date(now.getFullYear() - 1, 11, 31);
-                break;
-            case 'allTime':
-                start = new Date(2000, 0, 1); // Far past date to get all records
-                break;
-            default:
-                return; // Custom - don't change dates
-        }
-
-        setExportStartDate(start);
-        setExportEndDate(end);
-        setSelectedPreset(preset);
-    };
+    // Edit Expense State (from AccountExpensesModal)
+    const [selectedExpense, setSelectedExpense] = useState<ExpenseWithAccount | null>(null);
+    const [showEditExpenseModal, setShowEditExpenseModal] = useState(false);
 
     const loadData = useCallback(async () => {
         try {
-            const accountsList = await accountRepository.getAll();
+            const [accountsList, spendsList] = await Promise.all([
+                accountRepository.getAll(),
+                accountRepository.getWithMonthlySpend(),
+            ]);
             setAccounts(accountsList);
+            setAccountSpends(spendsList);
         } catch (error) {
             console.error('Failed to load accounts:', error);
         } finally {
@@ -113,28 +73,88 @@ export const AccountsScreen: React.FC = () => {
         }, [loadData])
     );
 
-    const handleAddAccount = async () => {
-        if (!newAccountName.trim()) {
+    const spendMap = useMemo(() => {
+        const map = new Map<number, AccountSummary>();
+        for (const s of accountSpends) {
+            map.set(s.account_id, s);
+        }
+        return map;
+    }, [accountSpends]);
+
+    const openAddModal = () => {
+        setEditingAccount(null);
+        setAccountName('');
+        setAccountType('bank');
+        setAccountIcon(null);
+        setShowAccountModal(true);
+    };
+
+    const openEditModal = (account: Account) => {
+        setEditingAccount(account);
+        setAccountName(account.name);
+        setAccountType(account.type);
+        setAccountIcon(account.icon);
+        setShowAccountModal(true);
+    };
+
+    const handleSaveAccount = async () => {
+        if (!accountName.trim()) {
             Alert.alert('Error', 'Please enter an account name');
             return;
         }
 
         try {
-            await accountRepository.create(newAccountName.trim(), accountType, accountIcon);
-            setNewAccountName('');
-            setAccountType('bank');
-            setAccountIcon(null);
-            setShowAddModal(false);
+            if (editingAccount) {
+                const existingAccount = await accountRepository.findByNameAndType(
+                    accountName.trim(),
+                    accountType,
+                    editingAccount.id
+                );
+
+                if (existingAccount) {
+                    Alert.alert(
+                        'Account Already Exists',
+                        `An account with the name "${accountName.trim()}" and type "${accountType === 'bank' ? 'Bank Account' : 'Card'}" already exists.\n\nRenaming will merge all expenses from "${editingAccount.name}" into "${existingAccount.name}" and delete this account.\n\nDo you want to continue?`,
+                        [
+                            { text: 'Cancel', style: 'cancel' },
+                            {
+                                text: 'Merge',
+                                style: 'destructive',
+                                onPress: async () => {
+                                    try {
+                                        await accountRepository.mergeAccounts(editingAccount.id, existingAccount.id);
+                                        setShowAccountModal(false);
+                                        setEditingAccount(null);
+                                        loadData();
+                                        Alert.alert('Success', 'Accounts merged successfully');
+                                    } catch (mergeError) {
+                                        console.error('Merge error:', mergeError);
+                                        Alert.alert('Error', 'Failed to merge accounts');
+                                    }
+                                },
+                            },
+                        ]
+                    );
+                    return;
+                }
+
+                await accountRepository.update(editingAccount.id, accountName.trim(), accountType, accountIcon);
+            } else {
+                await accountRepository.create(accountName.trim(), accountType, accountIcon);
+            }
+
+            setShowAccountModal(false);
+            setEditingAccount(null);
             loadData();
         } catch (error) {
-            Alert.alert('Error', 'Failed to add account');
+            Alert.alert('Error', editingAccount ? 'Failed to update account' : 'Failed to add account');
         }
     };
 
-    const handleDeleteAccount = (accountId: number, accountName: string) => {
+    const handleDeleteAccount = (accountId: number, name: string) => {
         Alert.alert(
             'Delete Account',
-            `Are you sure you want to delete "${accountName}"? All expenses linked to this account will also be deleted.`,
+            `Are you sure you want to delete "${name}"? All expenses linked to this account will also be deleted.`,
             [
                 { text: 'Cancel', style: 'cancel' },
                 {
@@ -153,379 +173,138 @@ export const AccountsScreen: React.FC = () => {
         );
     };
 
-    const handleEditAccount = (account: Account) => {
-        setEditingAccount(account);
-        setEditAccountName(account.name);
-        setEditAccountType(account.type);
-        setEditAccountIcon(account.icon);
-        setShowEditModal(true);
-    };
-
-    const handleSaveEditAccount = async () => {
-        if (!editingAccount) return;
-        if (!editAccountName.trim()) {
-            Alert.alert('Error', 'Please enter an account name');
-            return;
-        }
-
+    const loadAccountExpenses = async (accountId: number) => {
+        setAccountExpensesLoading(true);
         try {
-            // Check if an account with the same name and type exists (excluding current account)
-            const existingAccount = await accountRepository.findByNameAndType(
-                editAccountName.trim(),
-                editAccountType,
-                editingAccount.id
+            const expenses = await expenseRepository.getByDateRange(
+                getStartOfMonth(),
+                getToday(),
+                accountId
             );
-
-            if (existingAccount) {
-                // Show merge confirmation dialog
-                Alert.alert(
-                    'Account Already Exists',
-                    `An account with the name "${editAccountName.trim()}" and type "${editAccountType === 'bank' ? 'Bank Account' : 'Card'}" already exists.\n\nRenaming will merge all expenses from "${editingAccount.name}" into "${existingAccount.name}" and delete this account.\n\nDo you want to continue?`,
-                    [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                            text: 'Merge',
-                            style: 'destructive',
-                            onPress: async () => {
-                                try {
-                                    // Merge expenses from current account to existing account
-                                    await accountRepository.mergeAccounts(editingAccount.id, existingAccount.id);
-                                    setShowEditModal(false);
-                                    setEditingAccount(null);
-                                    loadData();
-                                    Alert.alert('Success', 'Accounts merged successfully');
-                                } catch (mergeError) {
-                                    console.error('Merge error:', mergeError);
-                                    Alert.alert('Error', 'Failed to merge accounts');
-                                }
-                            },
-                        },
-                    ]
-                );
-            } else {
-                // No conflict, update normally
-                await accountRepository.update(editingAccount.id, editAccountName.trim(), editAccountType, editAccountIcon);
-                setShowEditModal(false);
-                setEditingAccount(null);
-                loadData();
-            }
+            setAccountExpenses(expenses);
         } catch (error) {
-            Alert.alert('Error', 'Failed to update account');
-        }
-    };
-
-
-
-    const handleExport = async () => {
-        setIsExporting(true);
-        try {
-            const expenses = await expenseRepository.getByDateRange(exportStartDate, exportEndDate);
-
-            if (expenses.length === 0) {
-                Alert.alert('No Data', 'No expenses found in the selected date range');
-                setIsExporting(false);
-                return;
-            }
-
-            const csvContent = exportToCSV(expenses);
-            const fileName = `expenses_${formatDate(exportStartDate).replace(/\s/g, '_')}_to_${formatDate(exportEndDate).replace(/\s/g, '_')}.csv`;
-
-            if (Platform.OS === 'android') {
-                const permissions = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-
-                if (permissions.granted) {
-                    try {
-                        const uri = await FileSystem.StorageAccessFramework.createFileAsync(
-                            permissions.directoryUri,
-                            fileName,
-                            'text/csv'
-                        );
-
-                        await FileSystem.writeAsStringAsync(uri, csvContent, {
-                            encoding: FileSystem.EncodingType.UTF8,
-                        });
-
-                        Alert.alert('Success', `Exported ${expenses.length} expenses successfully`);
-                    } catch (e) {
-                        console.error("Export save error", e);
-                        Alert.alert('Error', 'Failed to save export file');
-                    }
-                }
-            } else {
-                const filePath = `${FileSystem.cacheDirectory}${fileName}`;
-                await FileSystem.writeAsStringAsync(filePath, csvContent, {
-                    encoding: FileSystem.EncodingType.UTF8,
-                });
-
-                if (await Sharing.isAvailableAsync()) {
-                    await Sharing.shareAsync(filePath, {
-                        mimeType: 'text/csv',
-                        dialogTitle: 'Export Expenses',
-                        UTI: 'public.comma-separated-values-text'
-                    });
-                } else {
-                    Alert.alert('Success', `Exported ${expenses.length} expenses to ${fileName}`);
-                }
-            }
-
-            setShowExportModal(false);
-        } catch (error) {
-            console.error('Export error:', error);
-            Alert.alert('Error', 'Failed to export expenses');
+            console.error('Error loading account expenses:', error);
+            Alert.alert('Error', 'Failed to load account expenses');
         } finally {
-            setIsExporting(false);
+            setAccountExpensesLoading(false);
         }
     };
 
-    const handleImport = async () => {
-        setIsImporting(true);
-        try {
-            const result = await DocumentPicker.getDocumentAsync({
-                type: ['text/csv', 'text/comma-separated-values', 'application/csv', '*/*'],
-                copyToCacheDirectory: true,
-            });
-
-            if (result.canceled) {
-                setIsImporting(false);
-                return;
-            }
-
-            const file = result.assets[0];
-
-            // Validate file extension
-            if (!file.name?.toLowerCase().endsWith('.csv')) {
-                Alert.alert('Invalid File', 'Please select a CSV file (.csv extension)');
-                setIsImporting(false);
-                return;
-            }
-
-            const content = await FileSystem.readAsStringAsync(file.uri);
-
-            const parsedRows = parseCSV(content);
-
-            // Map accounts and prepare expenses
-            const expensesToCreate: Array<{
-                accountId: number;
-                amount: number;
-                category: string;
-                date: string;
-                description?: string;
-            }> = [];
-
-            const missingAccounts: string[] = [];
-            const createdAccounts: string[] = [];
-
-            for (const row of parsedRows) {
-                if (row.account === '' || row.account === null) {
-                    console.warn("Account is empty/missing. Skipping row.", row);
-                    continue;
-                }
-
-                let account = await accountRepository.getByName(row.account);
-
-                // Auto-create account if it doesn't exist
-                if (!account) {
-                    try {
-                        const newAccountId = await accountRepository.create(row.account, 'bank');
-                        account = await accountRepository.getById(newAccountId);
-                        if (account && !createdAccounts.includes(row.account)) {
-                            createdAccounts.push(row.account);
-                        }
-                    } catch (createError) {
-                        console.error('Failed to create account:', row.account, createError);
-                        if (!missingAccounts.includes(row.account)) {
-                            missingAccounts.push(row.account);
-                        }
-                        continue;
-                    }
-                }
-
-                if (!account) {
-                    if (!missingAccounts.includes(row.account)) {
-                        missingAccounts.push(row.account);
-                    }
-                    continue;
-                }
-
-                expensesToCreate.push({
-                    accountId: account.id,
-                    amount: row.amount,
-                    category: mapCategoryNameToId(row.category),
-                    date: row.date,
-                    description: row.description,
-                });
-            }
-
-            if (expensesToCreate.length === 0) {
-                const msg = missingAccounts.length > 0
-                    ? `No expenses imported. Failed to create accounts: ${missingAccounts.join(', ')}`
-                    : 'No valid expenses found in CSV';
-                Alert.alert('Import Failed', msg);
-                setIsImporting(false);
-                return;
-            }
-
-            const insertedCount = await expenseRepository.bulkCreate(expensesToCreate);
-
-            let successMsg = `Successfully imported ${insertedCount} expenses`;
-            if (createdAccounts.length > 0) {
-                successMsg += `\n\nAuto-created accounts: ${createdAccounts.join(', ')}`;
-            }
-            if (missingAccounts.length > 0) {
-                successMsg += `\n\nSkipped rows with failed accounts: ${missingAccounts.join(', ')}`;
-            }
-
-            Alert.alert('Import Complete', successMsg);
-            loadData();
-        } catch (error) {
-            console.error('Import error:', error);
-            const errorMessage = error instanceof Error ? error.message : 'Failed to import expenses';
-            Alert.alert('Import Failed', errorMessage);
-        } finally {
-            setIsImporting(false);
-        }
+    const handleAccountPress = (account: Account) => {
+        const summary = spendMap.get(account.id) || {
+            account_id: account.id,
+            account_name: account.name,
+            account_type: account.type,
+            icon: account.icon,
+            total: 0,
+            transaction_count: 0,
+        };
+        setSelectedAccountSummary(summary);
+        setShowAccountExpensesModal(true);
+        loadAccountExpenses(account.id);
     };
 
-    const handleDownloadSampleCSV = async () => {
-        try {
-            const sampleCSV = `Account,Category,Amount,Date,Description
-"HDFC Savings","Food & Dining",250.00,2024-01-15,"Lunch at restaurant"
-"ICICI Credit Card","Shopping",1500.00,2024-01-16,"Online shopping"
-"SBI Account","Transportation",100.00,2024-01-17,"Cab fare"
-"HDFC Savings","Groceries",800.00,2024-01-18,"Weekly groceries"
-"ICICI Credit Card","Entertainment",350.00,2024-01-19,"Movie tickets"`;
-
-            const fileName = 'sample_expenses_template.csv';
-
-            if (Platform.OS === 'android') {
-                const permissions = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-
-                if (permissions.granted) {
-                    try {
-                        const uri = await FileSystem.StorageAccessFramework.createFileAsync(
-                            permissions.directoryUri,
-                            fileName,
-                            'text/csv'
-                        );
-
-                        await FileSystem.writeAsStringAsync(uri, sampleCSV, {
-                            encoding: FileSystem.EncodingType.UTF8,
-                        });
-
-                        Alert.alert('Success', 'Sample CSV saved successfully');
-                    } catch (e) {
-                        console.error("Save error", e);
-                        Alert.alert('Error', 'Failed to save file');
-                    }
-                }
-            } else {
-                const filePath = `${FileSystem.cacheDirectory}${fileName}`;
-                await FileSystem.writeAsStringAsync(filePath, sampleCSV, {
-                    encoding: FileSystem.EncodingType.UTF8,
-                });
-
-                if (await Sharing.isAvailableAsync()) {
-                    await Sharing.shareAsync(filePath, {
-                        mimeType: 'text/csv',
-                        dialogTitle: 'Download Sample CSV Template',
-                        UTI: 'public.comma-separated-values-text' // iOS helps to open in Numbers/Excel
-                    });
-                } else {
-                    Alert.alert('Error', 'Sharing is not available on this device');
-                }
-            }
-        } catch (error) {
-            console.error('Sample CSV error:', error);
-            Alert.alert('Error', 'Failed to create sample CSV');
+    const handleUpdateExpense = async (data: {
+        amount: number;
+        category: string;
+        account_id: number;
+        date: Date;
+        description: string;
+    }) => {
+        if (!selectedExpense) return;
+        await expenseRepository.update(
+            selectedExpense.id,
+            data.account_id,
+            data.amount,
+            data.category,
+            data.date,
+            data.description
+        );
+        if (data.category !== selectedExpense.category) {
+            await learnMerchantRule(
+                data.description || selectedExpense.description,
+                data.category
+            );
         }
+        if (selectedAccountSummary) {
+            await loadAccountExpenses(selectedAccountSummary.account_id);
+        }
+        loadData();
     };
+
+    const handleDeleteExpense = async () => {
+        if (!selectedExpense) return;
+        await expenseRepository.delete(selectedExpense.id);
+        if (selectedAccountSummary) {
+            await loadAccountExpenses(selectedAccountSummary.account_id);
+        }
+        loadData();
+    };
+
+    const cardSurface = getCardSurfaceStyle(colors, isDark);
 
     const renderAccountItem = ({ item }: { item: Account }) => {
         const bankIcon = getBankIcon(item.name, item.icon);
+        const summary = spendMap.get(item.id);
+        const monthlySpend = summary?.total ?? 0;
+        const txCount = summary?.transaction_count ?? 0;
 
         return (
-            <View style={[styles.accountCard, { backgroundColor: colors.surface }]}>
-                <View style={styles.accountIcon}>
-                    <Image
-                        source={bankIcon}
-                        style={styles.bankLogo}
-                        resizeMode="contain"
-                    />
+            <TouchableOpacity
+                style={[styles.accountCard, cardSurface]}
+                onPress={() => handleAccountPress(item)}
+                activeOpacity={0.85}
+            >
+                <View style={[styles.accountIcon, { backgroundColor: colors.surfaceVariant }]}>
+                    <Image source={bankIcon} style={styles.bankLogo} resizeMode="contain" />
                 </View>
                 <View style={styles.accountInfo}>
-                    <Text style={[styles.accountName, { color: colors.text }]}>{item.name}</Text>
+                    <Text style={[styles.accountName, { color: colors.text }]} numberOfLines={1}>
+                        {item.name}
+                    </Text>
                     <Text style={[styles.accountType, { color: colors.textMuted }]}>
-                        {item.type === 'card' ? 'Credit/Debit Card' : 'Bank Account'}
+                        {item.type === 'card' ? 'Credit/Debit Card' : 'Bank Account'} • {txCount} this month
+                    </Text>
+                    <Text style={[styles.accountSpend, { color: colors.primary }]}>
+                        {formatCurrency(monthlySpend)}
                     </Text>
                 </View>
                 <View style={styles.accountActions}>
                     <TouchableOpacity
-                        onPress={() => handleEditAccount(item)}
-                        style={styles.editButton}
+                        onPress={() => openEditModal(item)}
+                        style={styles.actionBtn}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     >
-                        <Ionicons name="pencil-outline" size={20} color={colors.primary} />
+                        <Ionicons name="pencil-outline" size={19} color={colors.primary} />
                     </TouchableOpacity>
                     <TouchableOpacity
                         onPress={() => handleDeleteAccount(item.id, item.name)}
-                        style={styles.deleteButton}
+                        style={styles.actionBtn}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     >
-                        <Ionicons name="trash-outline" size={20} color={colors.error} />
+                        <Ionicons name="trash-outline" size={19} color={colors.error} />
                     </TouchableOpacity>
                 </View>
-            </View>
+            </TouchableOpacity>
         );
     };
 
     const renderEmpty = () => (
         <View style={styles.emptyContainer}>
-            <Ionicons name="wallet-outline" size={64} color={colors.textMuted} />
-            <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+            <Ionicons name="wallet-outline" size={56} color={colors.textMuted} />
+            <Text style={[styles.emptyText, { color: colors.text }]}>
                 No accounts yet
             </Text>
             <Text style={[styles.emptySubtext, { color: colors.textMuted }]}>
-                Add your first bank account or card
+                Add your first bank account or card to start tracking
             </Text>
-        </View>
-    );
-
-    const renderActionsSection = () => (
-        <View style={styles.actionsSection}>
-            {/* Export & Import */}
-            <View style={[styles.actionCard, { backgroundColor: colors.surface }]}>
-                <Text style={[styles.actionCardTitle, { color: colors.text }]}>Data Management</Text>
-
-                <TouchableOpacity
-                    style={[styles.actionButton, { backgroundColor: colors.primary + '15', borderColor: colors.primary }]}
-                    onPress={() => setShowExportModal(true)}
-                    disabled={isExporting}
-                >
-                    <Ionicons name="download-outline" size={20} color={colors.primary} />
-                    <Text style={[styles.actionButtonText, { color: colors.primary }]}>Export to CSV</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                    style={[styles.actionButton, { backgroundColor: colors.primary + '15', borderColor: colors.primary }]}
-                    onPress={handleImport}
-                    disabled={isImporting}
-                >
-                    {isImporting ? (
-                        <ActivityIndicator size="small" color={colors.primary} />
-                    ) : (
-                        <>
-                            <Ionicons name="folder-open-outline" size={20} color={colors.primary} />
-                            <Text style={[styles.actionButtonText, { color: colors.primary }]}>Import from CSV</Text>
-                        </>
-                    )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                    style={[styles.actionButton, { backgroundColor: colors.textMuted + '15', borderColor: colors.textMuted }]}
-                    onPress={handleDownloadSampleCSV}
-                >
-                    <Ionicons name="document-text-outline" size={20} color={colors.textSecondary} />
-                    <Text style={[styles.actionButtonText, { color: colors.textSecondary }]}>Download Sample CSV Format</Text>
-                </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+                style={[styles.emptyAddBtn, { backgroundColor: colors.primary }]}
+                onPress={openAddModal}
+            >
+                <Ionicons name="add" size={20} color="#FFFFFF" />
+                <Text style={styles.emptyAddBtnText}>Add Account</Text>
+            </TouchableOpacity>
         </View>
     );
 
@@ -539,36 +318,36 @@ export const AccountsScreen: React.FC = () => {
 
     return (
         <View style={[styles.container, { backgroundColor: colors.background }]}>
-            {/* Header */}
-            <View style={[styles.header, { backgroundColor: colors.surface }]}>
-                <Text style={[styles.headerTitle, { color: colors.text }]}>Accounts</Text>
-                <View style={styles.headerRight}>
-                    <ThemeToggle />
+            <ScreenHeader
+                title="Accounts"
+                subtitle={accounts.length > 0 ? `${accounts.length} linked account${accounts.length !== 1 ? 's' : ''}` : undefined}
+                rightAction={
                     <TouchableOpacity
-                        style={[styles.addButton, { backgroundColor: colors.primary }]}
-                        onPress={() => setShowAddModal(true)}
+                        style={[styles.addHeaderBtn, { backgroundColor: colors.primary }]}
+                        onPress={openAddModal}
+                        activeOpacity={0.85}
                     >
-                        <Ionicons name="add" size={22} color="#FFFFFF" />
+                        <Ionicons name="add" size={18} color="#FFFFFF" />
+                        <Text style={styles.addHeaderBtnText}>Add</Text>
                     </TouchableOpacity>
-                </View>
-            </View>
+                }
+            />
 
             <FlatList
                 data={accounts}
                 keyExtractor={(item) => item.id.toString()}
                 renderItem={renderAccountItem}
                 ListEmptyComponent={renderEmpty}
-                ListFooterComponent={renderActionsSection}
-                contentContainerStyle={[styles.listContent, { paddingBottom: 120 }]}
+                contentContainerStyle={[styles.listContent, { paddingBottom: 100 }]}
                 showsVerticalScrollIndicator={false}
             />
 
-            {/* Add Account Modal */}
+            {/* Unified Add/Edit Account Modal */}
             <Modal
-                visible={showAddModal}
+                visible={showAccountModal}
                 transparent
                 animationType="slide"
-                onRequestClose={() => setShowAddModal(false)}
+                onRequestClose={() => setShowAccountModal(false)}
             >
                 <KeyboardAvoidingView
                     behavior="padding"
@@ -578,14 +357,22 @@ export const AccountsScreen: React.FC = () => {
                     <TouchableOpacity
                         style={styles.modalDismissArea}
                         activeOpacity={1}
-                        onPress={() => setShowAddModal(false)}
+                        onPress={() => setShowAccountModal(false)}
                     />
-                    <View style={[styles.modalContent, { backgroundColor: colors.background }]}>
-                        <View style={styles.modalHeader}>
+                    <View
+                        style={[
+                            styles.modalContent,
+                            {
+                                backgroundColor: colors.background,
+                                paddingBottom: Math.max(insets.bottom, 16),
+                            },
+                        ]}
+                    >
+                        <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
                             <Text style={[styles.modalTitle, { color: colors.text }]}>
-                                Add Account
+                                {editingAccount ? 'Edit Account' : 'Add Account'}
                             </Text>
-                            <TouchableOpacity onPress={() => setShowAddModal(false)}>
+                            <TouchableOpacity onPress={() => setShowAccountModal(false)}>
                                 <Ionicons name="close" size={24} color={colors.text} />
                             </TouchableOpacity>
                         </View>
@@ -600,16 +387,19 @@ export const AccountsScreen: React.FC = () => {
                                     Account Name
                                 </Text>
                                 <TextInput
-                                    style={[styles.textInput, {
-                                        backgroundColor: colors.surfaceVariant,
-                                        borderColor: colors.border,
-                                        color: colors.text
-                                    }]}
-                                    value={newAccountName}
-                                    onChangeText={setNewAccountName}
+                                    style={[
+                                        styles.textInput,
+                                        {
+                                            backgroundColor: colors.surface,
+                                            borderColor: colors.border,
+                                            color: colors.text,
+                                        },
+                                    ]}
+                                    value={accountName}
+                                    onChangeText={setAccountName}
                                     placeholder="e.g., HDFC Savings, ICICI Credit Card"
                                     placeholderTextColor={colors.textMuted}
-                                    autoFocus
+                                    autoFocus={!editingAccount}
                                 />
                             </View>
 
@@ -622,20 +412,25 @@ export const AccountsScreen: React.FC = () => {
                                         style={[
                                             styles.typeButton,
                                             { backgroundColor: colors.surface, borderColor: colors.border },
-                                            accountType === 'bank' && { backgroundColor: colors.primary + '15', borderColor: colors.primary }
+                                            accountType === 'bank' && {
+                                                backgroundColor: colors.primary + '15',
+                                                borderColor: colors.primary,
+                                            },
                                         ]}
                                         onPress={() => setAccountType('bank')}
                                     >
                                         <Ionicons
                                             name="business"
-                                            size={24}
+                                            size={22}
                                             color={accountType === 'bank' ? colors.primary : colors.textMuted}
                                         />
-                                        <Text style={[
-                                            styles.typeText,
-                                            { color: colors.text },
-                                            accountType === 'bank' && { color: colors.primary, fontWeight: '600' }
-                                        ]}>
+                                        <Text
+                                            style={[
+                                                styles.typeText,
+                                                { color: colors.text },
+                                                accountType === 'bank' && { color: colors.primary, fontWeight: '600' },
+                                            ]}
+                                        >
                                             Bank
                                         </Text>
                                     </TouchableOpacity>
@@ -644,20 +439,25 @@ export const AccountsScreen: React.FC = () => {
                                         style={[
                                             styles.typeButton,
                                             { backgroundColor: colors.surface, borderColor: colors.border },
-                                            accountType === 'card' && { backgroundColor: colors.primary + '15', borderColor: colors.primary }
+                                            accountType === 'card' && {
+                                                backgroundColor: colors.primary + '15',
+                                                borderColor: colors.primary,
+                                            },
                                         ]}
                                         onPress={() => setAccountType('card')}
                                     >
                                         <Ionicons
                                             name="card"
-                                            size={24}
+                                            size={22}
                                             color={accountType === 'card' ? colors.primary : colors.textMuted}
                                         />
-                                        <Text style={[
-                                            styles.typeText,
-                                            { color: colors.text },
-                                            accountType === 'card' && { color: colors.primary, fontWeight: '600' }
-                                        ]}>
+                                        <Text
+                                            style={[
+                                                styles.typeText,
+                                                { color: colors.text },
+                                                accountType === 'card' && { color: colors.primary, fontWeight: '600' },
+                                            ]}
+                                        >
                                             Card
                                         </Text>
                                     </TouchableOpacity>
@@ -671,7 +471,6 @@ export const AccountsScreen: React.FC = () => {
                                 <ScrollView
                                     horizontal
                                     showsHorizontalScrollIndicator={false}
-                                    style={styles.iconPickerContainer}
                                     contentContainerStyle={styles.iconPickerContent}
                                 >
                                     {BANK_ICON_OPTIONS.map((option) => (
@@ -679,9 +478,11 @@ export const AccountsScreen: React.FC = () => {
                                             key={option.key}
                                             style={[
                                                 styles.iconOption,
-                                                { borderColor: colors.border },
-                                                (accountIcon === option.key || (!accountIcon && option.key === 'default')) &&
-                                                { borderColor: colors.primary, backgroundColor: colors.primary + '15' }
+                                                { borderColor: colors.border, backgroundColor: colors.surface },
+                                                (accountIcon === option.key || (!accountIcon && option.key === 'default')) && {
+                                                    borderColor: colors.primary,
+                                                    backgroundColor: colors.primary + '15',
+                                                },
                                             ]}
                                             onPress={() => setAccountIcon(option.key === 'default' ? null : option.key)}
                                         >
@@ -699,295 +500,45 @@ export const AccountsScreen: React.FC = () => {
                         <View style={styles.modalFooter}>
                             <TouchableOpacity
                                 style={[styles.submitButton, { backgroundColor: colors.primary }]}
-                                onPress={handleAddAccount}
+                                onPress={handleSaveAccount}
                             >
-                                <Ionicons name="add-circle" size={22} color="#FFFFFF" />
-                                <Text style={styles.submitButtonText}>Add Account</Text>
-                            </TouchableOpacity>
-                        </View>
-                    </View>
-                </KeyboardAvoidingView>
-            </Modal>
-
-            {/* Edit Account Modal */}
-            <Modal
-                visible={showEditModal}
-                transparent
-                animationType="slide"
-                onRequestClose={() => setShowEditModal(false)}
-            >
-                <KeyboardAvoidingView
-                    behavior="padding"
-                    style={styles.modalOverlay}
-                    keyboardVerticalOffset={0}
-                >
-                    <TouchableOpacity
-                        style={styles.modalDismissArea}
-                        activeOpacity={1}
-                        onPress={() => setShowEditModal(false)}
-                    />
-                    <View style={[styles.modalContent, { backgroundColor: colors.background }]}>
-                        <View style={styles.modalHeader}>
-                            <Text style={[styles.modalTitle, { color: colors.text }]}>
-                                Edit Account
-                            </Text>
-                            <TouchableOpacity onPress={() => setShowEditModal(false)}>
-                                <Ionicons name="close" size={24} color={colors.text} />
-                            </TouchableOpacity>
-                        </View>
-
-                        <ScrollView
-                            style={styles.modalBody}
-                            keyboardShouldPersistTaps="handled"
-                            showsVerticalScrollIndicator={false}
-                        >
-                            <View style={styles.inputSection}>
-                                <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
-                                    Account Name
-                                </Text>
-                                <TextInput
-                                    style={[styles.textInput, {
-                                        backgroundColor: colors.surfaceVariant,
-                                        borderColor: colors.border,
-                                        color: colors.text
-                                    }]}
-                                    value={editAccountName}
-                                    onChangeText={setEditAccountName}
-                                    placeholder="e.g., HDFC Savings, ICICI Credit Card"
-                                    placeholderTextColor={colors.textMuted}
+                                <Ionicons
+                                    name={editingAccount ? 'checkmark-circle' : 'add-circle'}
+                                    size={22}
+                                    color="#FFFFFF"
                                 />
-                            </View>
-
-                            <View style={styles.inputSection}>
-                                <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
-                                    Account Type
+                                <Text style={styles.submitButtonText}>
+                                    {editingAccount ? 'Save Changes' : 'Add Account'}
                                 </Text>
-                                <View style={styles.typeSelector}>
-                                    <TouchableOpacity
-                                        style={[
-                                            styles.typeButton,
-                                            { backgroundColor: colors.surface, borderColor: colors.border },
-                                            editAccountType === 'bank' && { backgroundColor: colors.primary + '15', borderColor: colors.primary }
-                                        ]}
-                                        onPress={() => setEditAccountType('bank')}
-                                    >
-                                        <Ionicons
-                                            name="business"
-                                            size={24}
-                                            color={editAccountType === 'bank' ? colors.primary : colors.textMuted}
-                                        />
-                                        <Text style={[
-                                            styles.typeText,
-                                            { color: colors.text },
-                                            editAccountType === 'bank' && { color: colors.primary, fontWeight: '600' }
-                                        ]}>
-                                            Bank
-                                        </Text>
-                                    </TouchableOpacity>
-
-                                    <TouchableOpacity
-                                        style={[
-                                            styles.typeButton,
-                                            { backgroundColor: colors.surface, borderColor: colors.border },
-                                            editAccountType === 'card' && { backgroundColor: colors.primary + '15', borderColor: colors.primary }
-                                        ]}
-                                        onPress={() => setEditAccountType('card')}
-                                    >
-                                        <Ionicons
-                                            name="card"
-                                            size={24}
-                                            color={editAccountType === 'card' ? colors.primary : colors.textMuted}
-                                        />
-                                        <Text style={[
-                                            styles.typeText,
-                                            { color: colors.text },
-                                            editAccountType === 'card' && { color: colors.primary, fontWeight: '600' }
-                                        ]}>
-                                            Card
-                                        </Text>
-                                    </TouchableOpacity>
-                                </View>
-                            </View>
-
-                            <View style={styles.inputSection}>
-                                <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
-                                    Bank Icon (Optional)
-                                </Text>
-                                <ScrollView
-                                    horizontal
-                                    showsHorizontalScrollIndicator={false}
-                                    style={styles.iconPickerContainer}
-                                    contentContainerStyle={styles.iconPickerContent}
-                                >
-                                    {BANK_ICON_OPTIONS.map((option) => (
-                                        <TouchableOpacity
-                                            key={option.key}
-                                            style={[
-                                                styles.iconOption,
-                                                { borderColor: colors.border },
-                                                (editAccountIcon === option.key || (!editAccountIcon && option.key === 'default')) &&
-                                                { borderColor: colors.primary, backgroundColor: colors.primary + '15' }
-                                            ]}
-                                            onPress={() => setEditAccountIcon(option.key === 'default' ? null : option.key)}
-                                        >
-                                            <Image
-                                                source={option.icon}
-                                                style={styles.iconOptionImage}
-                                                resizeMode="contain"
-                                            />
-                                        </TouchableOpacity>
-                                    ))}
-                                </ScrollView>
-                            </View>
-                        </ScrollView>
-
-                        <View style={styles.modalFooter}>
-                            <TouchableOpacity
-                                style={[styles.submitButton, { backgroundColor: colors.primary }]}
-                                onPress={handleSaveEditAccount}
-                            >
-                                <Ionicons name="checkmark-circle" size={22} color="#FFFFFF" />
-                                <Text style={styles.submitButtonText}>Save Changes</Text>
                             </TouchableOpacity>
                         </View>
                     </View>
                 </KeyboardAvoidingView>
             </Modal>
 
-            {/* Export Modal */}
-            <Modal
-                visible={showExportModal}
-                transparent
-                animationType="slide"
-                onRequestClose={() => setShowExportModal(false)}
-            >
-                <View style={styles.modalOverlay}>
-                    <SafeAreaView style={[styles.modalContent, { backgroundColor: colors.background }]}>
-                        <View style={styles.modalHeader}>
-                            <Text style={[styles.modalTitle, { color: colors.text }]}>
-                                Export Expenses
-                            </Text>
-                            <TouchableOpacity onPress={() => setShowExportModal(false)}>
-                                <Ionicons name="close" size={24} color={colors.text} />
-                            </TouchableOpacity>
-                        </View>
+            <AccountExpensesModal
+                visible={showAccountExpensesModal}
+                onClose={() => setShowAccountExpensesModal(false)}
+                account={selectedAccountSummary}
+                expenses={accountExpenses}
+                onExpensePress={(expense) => {
+                    setSelectedExpense(expense);
+                    setShowEditExpenseModal(true);
+                }}
+                loading={accountExpensesLoading}
+            />
 
-                        <View style={styles.modalBody}>
-                            {/* Preset Options */}
-                            <View style={styles.inputSection}>
-                                <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
-                                    Quick Select
-                                </Text>
-                                <View style={styles.presetGrid}>
-                                    {datePresets.map((preset) => (
-                                        <TouchableOpacity
-                                            key={preset.key}
-                                            style={[
-                                                styles.presetButton,
-                                                { backgroundColor: colors.surfaceVariant, borderColor: colors.border },
-                                                selectedPreset === preset.key && {
-                                                    backgroundColor: colors.primary + '20',
-                                                    borderColor: colors.primary,
-                                                }
-                                            ]}
-                                            onPress={() => applyPreset(preset.key)}
-                                        >
-                                            <Text style={[
-                                                styles.presetButtonText,
-                                                { color: colors.text },
-                                                selectedPreset === preset.key && {
-                                                    color: colors.primary,
-                                                    fontWeight: '600',
-                                                }
-                                            ]}>
-                                                {preset.label}
-                                            </Text>
-                                        </TouchableOpacity>
-                                    ))}
-                                </View>
-                            </View>
-
-                            {/* Custom Date Range (shown when Custom is selected or always for fine-tuning) */}
-                            <View style={[styles.customDateSection, selectedPreset !== 'custom' && styles.customDateSectionMuted]}>
-                                <View style={styles.inputSection}>
-                                    <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
-                                        Start Date
-                                    </Text>
-                                    <TouchableOpacity
-                                        style={[styles.dateInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.border }]}
-                                        onPress={() => {
-                                            setSelectedPreset('custom');
-                                            setShowStartPicker(true);
-                                        }}
-                                    >
-                                        <Ionicons name="calendar" size={20} color={colors.primary} />
-                                        <Text style={[styles.dateText, { color: colors.text }]}>
-                                            {formatDate(exportStartDate)}
-                                        </Text>
-                                    </TouchableOpacity>
-                                    {showStartPicker && (
-                                        <DateTimePicker
-                                            value={exportStartDate}
-                                            mode="date"
-                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                            onChange={(event, date) => {
-                                                setShowStartPicker(false);
-                                                if (date) setExportStartDate(date);
-                                            }}
-                                        />
-                                    )}
-                                </View>
-
-                                <View style={styles.inputSection}>
-                                    <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
-                                        End Date
-                                    </Text>
-                                    <TouchableOpacity
-                                        style={[styles.dateInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.border }]}
-                                        onPress={() => {
-                                            setSelectedPreset('custom');
-                                            setShowEndPicker(true);
-                                        }}
-                                    >
-                                        <Ionicons name="calendar" size={20} color={colors.primary} />
-                                        <Text style={[styles.dateText, { color: colors.text }]}>
-                                            {formatDate(exportEndDate)}
-                                        </Text>
-                                    </TouchableOpacity>
-                                    {showEndPicker && (
-                                        <DateTimePicker
-                                            value={exportEndDate}
-                                            mode="date"
-                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                            onChange={(event, date) => {
-                                                setShowEndPicker(false);
-                                                if (date) setExportEndDate(date);
-                                            }}
-                                        />
-                                    )}
-                                </View>
-                            </View>
-                        </View>
-
-                        <View style={styles.modalFooter}>
-                            <TouchableOpacity
-                                style={[styles.submitButton, { backgroundColor: colors.primary }]}
-                                onPress={handleExport}
-                                disabled={isExporting}
-                            >
-                                {isExporting ? (
-                                    <ActivityIndicator size="small" color="#FFFFFF" />
-                                ) : (
-                                    <>
-                                        <Ionicons name="download" size={20} color="#FFFFFF" />
-                                        <Text style={styles.submitButtonText}>Export CSV</Text>
-                                    </>
-                                )}
-                            </TouchableOpacity>
-                        </View>
-                    </SafeAreaView>
-                </View>
-            </Modal>
+            <AddExpenseModal
+                visible={showEditExpenseModal}
+                onClose={() => {
+                    setShowEditExpenseModal(false);
+                    setSelectedExpense(null);
+                }}
+                onSubmit={handleUpdateExpense}
+                onDelete={handleDeleteExpense}
+                accounts={accounts}
+                expense={selectedExpense}
+            />
         </View>
     );
 };
@@ -1001,38 +552,21 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
     },
-    header: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingTop: 60,
-        paddingBottom: 16,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 8,
-        elevation: 2,
-    },
-    headerTitle: {
-        fontSize: 28,
-        fontWeight: '700',
-    },
-    headerRight: {
+    addHeaderBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 999,
+        gap: 4,
     },
-    addButton: {
-        width: 40,
-        height: 40,
-        borderRadius: 12,
-        justifyContent: 'center',
-        alignItems: 'center',
+    addHeaderBtnText: {
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontWeight: '600',
     },
     listContent: {
         padding: 16,
-        flexGrow: 1,
     },
     accountCard: {
         flexDirection: 'row',
@@ -1049,102 +583,65 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         marginRight: 14,
     },
+    bankLogo: {
+        width: 30,
+        height: 30,
+    },
     accountInfo: {
         flex: 1,
+        marginRight: 8,
     },
     accountName: {
         fontSize: 16,
         fontWeight: '600',
-        marginBottom: 4,
+        marginBottom: 2,
     },
     accountType: {
-        fontSize: 13,
+        fontSize: 12,
+        marginBottom: 4,
+    },
+    accountSpend: {
+        fontSize: 15,
+        fontWeight: '700',
+        fontVariant: ['tabular-nums'],
     },
     accountActions: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
+        gap: 6,
     },
-    editButton: {
+    actionBtn: {
         padding: 8,
-    },
-    deleteButton: {
-        padding: 8,
-    },
-    bankLogo: {
-        width: 40,
-        height: 40,
     },
     emptyContainer: {
-        flex: 1,
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 40,
-        marginTop: 60,
+        paddingVertical: 64,
+        paddingHorizontal: 32,
     },
     emptyText: {
         fontSize: 18,
-        fontWeight: '600',
+        fontWeight: '700',
         marginTop: 16,
     },
     emptySubtext: {
         fontSize: 14,
-        marginTop: 8,
+        marginTop: 6,
         textAlign: 'center',
+        lineHeight: 20,
     },
-    actionsSection: {
-        marginTop: 24,
-        gap: 16,
-    },
-    actionCard: {
-        padding: 20,
-        borderRadius: 16,
-        gap: 12,
-    },
-    actionCardTitle: {
-        fontSize: 16,
-        fontWeight: '600',
-        marginBottom: 4,
-    },
-    actionButton: {
+    emptyAddBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
-        padding: 14,
+        paddingHorizontal: 20,
+        paddingVertical: 12,
         borderRadius: 12,
-        borderWidth: 1,
-        gap: 8,
+        marginTop: 20,
+        gap: 6,
     },
-    actionButtonText: {
-        fontSize: 14,
-        fontWeight: '600',
-    },
-    dangerZone: {
-        padding: 20,
-        borderRadius: 16,
-        borderWidth: 1,
-    },
-    dangerTitle: {
-        fontSize: 16,
-        fontWeight: '600',
-        marginBottom: 8,
-    },
-    dangerDescription: {
-        fontSize: 13,
-        lineHeight: 18,
-        marginBottom: 16,
-    },
-    eraseButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 14,
-        borderRadius: 12,
-        borderWidth: 1,
-        gap: 8,
-    },
-    eraseButtonText: {
-        fontSize: 14,
+    emptyAddBtnText: {
+        color: '#FFFFFF',
+        fontSize: 15,
         fontWeight: '600',
     },
     modalOverlay: {
@@ -1153,12 +650,12 @@ const styles = StyleSheet.create({
         justifyContent: 'flex-end',
     },
     modalDismissArea: {
-        flex: 1, // Takes up remaining space above modal for tap-to-dismiss
+        flex: 1,
     },
     modalContent: {
         borderTopLeftRadius: 24,
         borderTopRightRadius: 24,
-        minHeight: '50%', // Ensure modal takes up enough space so inputs are above keyboard
+        maxHeight: '85%',
     },
     modalHeader: {
         flexDirection: 'row',
@@ -1166,67 +663,29 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         padding: 20,
         borderBottomWidth: 1,
-        borderBottomColor: 'rgba(0,0,0,0.1)',
     },
     modalTitle: {
-        fontSize: 20,
+        fontSize: 18,
         fontWeight: '600',
     },
     modalBody: {
         padding: 20,
     },
-    warningBox: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        padding: 16,
-        borderRadius: 12,
-        marginBottom: 20,
-        gap: 12,
-    },
-    warningText: {
-        fontSize: 16,
-        fontWeight: '600',
-        flex: 1,
-    },
-    eraseDescription: {
-        fontSize: 15,
-        fontWeight: '500',
-        marginBottom: 12,
-    },
-    deleteList: {
-        marginBottom: 24,
-    },
-    deleteItem: {
-        fontSize: 14,
-        marginBottom: 6,
-    },
     inputSection: {
         marginBottom: 20,
     },
     inputLabel: {
-        fontSize: 13,
+        fontSize: 12,
         fontWeight: '600',
+        marginBottom: 8,
         textTransform: 'uppercase',
         letterSpacing: 0.5,
-        marginBottom: 8,
     },
     textInput: {
         borderRadius: 12,
         borderWidth: 1,
         padding: 14,
         fontSize: 16,
-    },
-    dateInput: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        padding: 14,
-        borderRadius: 12,
-        borderWidth: 1,
-        gap: 12,
-    },
-    dateText: {
-        fontSize: 16,
-        fontWeight: '500',
     },
     typeSelector: {
         flexDirection: 'row',
@@ -1237,23 +696,35 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 16,
+        padding: 14,
         borderRadius: 12,
-        borderWidth: 2,
-        gap: 10,
+        borderWidth: 1.5,
+        gap: 8,
     },
     typeText: {
         fontSize: 15,
-        fontWeight: '500',
+    },
+    iconPickerContent: {
+        gap: 10,
+        paddingVertical: 4,
+    },
+    iconOption: {
+        width: 56,
+        height: 56,
+        borderRadius: 14,
+        borderWidth: 2,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    iconOptionImage: {
+        width: 34,
+        height: 34,
     },
     modalFooter: {
-        flexDirection: 'row',
-        padding: 20,
-        paddingBottom: 32,
-        gap: 12,
+        paddingHorizontal: 20,
+        paddingTop: 12,
     },
     submitButton: {
-        flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
@@ -1265,76 +736,5 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 16,
         fontWeight: '600',
-    },
-    cancelButton: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 16,
-        borderRadius: 14,
-        borderWidth: 1,
-    },
-    cancelButtonText: {
-        fontSize: 16,
-        fontWeight: '600',
-    },
-    eraseConfirmButton: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 16,
-        borderRadius: 14,
-        gap: 8,
-    },
-    eraseConfirmButtonText: {
-        color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: '600',
-    },
-    iconPickerContainer: {
-        marginTop: 8,
-    },
-    iconPickerContent: {
-        paddingVertical: 8,
-        gap: 12,
-    },
-    iconOption: {
-        width: 56,
-        height: 56,
-        borderRadius: 12,
-        borderWidth: 2,
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 8,
-    },
-    iconOptionImage: {
-        width: 36,
-        height: 36,
-    },
-    presetGrid: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 10,
-        marginTop: 8,
-    },
-    presetButton: {
-        paddingVertical: 10,
-        paddingHorizontal: 14,
-        borderRadius: 10,
-        borderWidth: 1,
-    },
-    presetButtonText: {
-        fontSize: 13,
-        fontWeight: '500',
-    },
-    customDateSection: {
-        marginTop: 16,
-        paddingTop: 16,
-        borderTopWidth: 1,
-        borderTopColor: 'rgba(0,0,0,0.1)',
-    },
-    customDateSectionMuted: {
-        opacity: 0.7,
     },
 });

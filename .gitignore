@@ -40,3 +40,8 @@ yarn-error.*
 /ios
 /android
 finart*
+
+# Firebase / Google Services credentials
+google-services.json
+GoogleService-Info.plist
+.firebase/

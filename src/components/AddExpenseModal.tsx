@@ -7,19 +7,20 @@ import {
     TouchableOpacity,
     TextInput,
     ScrollView,
-    SafeAreaView,
     KeyboardAvoidingView,
     Platform,
     Alert,
     ActivityIndicator,
+    Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
-import { CategoryPicker } from './CategoryPicker';
-import { AccountPicker } from './AccountPicker';
+import { CATEGORIES } from '../constants/categories';
 import { Account, ExpenseWithAccount } from '../types';
-import { formatDate } from '../utils/dateUtils';
+import { formatDate, isToday, isYesterday } from '../utils/dateUtils';
+import { getBankIcon } from '../utils/bankIcons';
 
 interface AddExpenseModalProps {
     visible: boolean;
@@ -45,6 +46,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
     expense,
 }) => {
     const { colors } = useTheme();
+    const insets = useSafeAreaInsets();
     const [amount, setAmount] = useState('');
     const [category, setCategory] = useState('food');
     const [accountId, setAccountId] = useState<number | null>(null);
@@ -54,7 +56,6 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
     const [deleting, setDeleting] = useState(false);
     const [showDatePicker, setShowDatePicker] = useState(false);
 
-    // Reset form when modal opens
     useEffect(() => {
         if (visible) {
             if (expense) {
@@ -127,13 +128,19 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
         );
     };
 
-    const adjustDate = (days: number) => {
-        const newDate = new Date(date);
-        newDate.setDate(newDate.getDate() + days);
-        if (newDate <= new Date()) {
-            setDate(newDate);
-        }
+    const setToday = () => {
+        setDate(new Date());
     };
+
+    const setYesterday = () => {
+        const d = new Date();
+        d.setDate(d.getDate() - 1);
+        setDate(d);
+    };
+
+    const todaySelected = isToday(date);
+    const yesterdaySelected = isYesterday(date);
+    const customDateSelected = !todaySelected && !yesterdaySelected;
 
     return (
         <Modal
@@ -142,13 +149,21 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
             presentationStyle="pageSheet"
             onRequestClose={onClose}
         >
-            <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+            <View style={[styles.container, { backgroundColor: colors.background }]}>
                 <KeyboardAvoidingView
                     behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                     style={styles.keyboardView}
                 >
                     {/* Header */}
-                    <View style={styles.header}>
+                    <View
+                        style={[
+                            styles.header,
+                            {
+                                borderBottomColor: colors.border,
+                                paddingTop: Platform.OS === 'android' ? Math.max(insets.top, 16) + 8 : 16,
+                            },
+                        ]}
+                    >
                         <TouchableOpacity onPress={onClose} style={styles.closeButton}>
                             <Ionicons name="close" size={24} color={colors.text} />
                         </TouchableOpacity>
@@ -156,19 +171,23 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                             {expense ? 'Edit Expense' : 'Add Expense'}
                         </Text>
                         <View style={styles.headerRight}>
-                            {expense && onDelete && (
-                                <TouchableOpacity onPress={handleDelete} disabled={deleting}>
+                            {expense && onDelete ? (
+                                <TouchableOpacity onPress={handleDelete} disabled={deleting} style={styles.deleteIconBtn}>
                                     {deleting ? (
                                         <ActivityIndicator size="small" color={colors.error} />
                                     ) : (
                                         <Ionicons name="trash-outline" size={22} color={colors.error} />
                                     )}
                                 </TouchableOpacity>
-                            )}
+                            ) : null}
                         </View>
                     </View>
 
-                    <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+                    <ScrollView
+                        style={styles.content}
+                        showsVerticalScrollIndicator={false}
+                        keyboardShouldPersistTaps="handled"
+                    >
                         {/* Amount Input */}
                         <View style={styles.amountContainer}>
                             <Text style={[styles.currencySymbol, { color: colors.primary }]}>₹</Text>
@@ -179,44 +198,180 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                                 placeholder="0"
                                 placeholderTextColor={colors.textMuted}
                                 keyboardType="decimal-pad"
-                                autoFocus
+                                autoFocus={!expense}
                             />
                         </View>
 
-                        {/* Form Fields */}
+                        {/* Inline Category Chips */}
                         <View style={styles.formSection}>
                             <Text style={[styles.label, { color: colors.textSecondary }]}>Category</Text>
-                            <CategoryPicker
-                                selectedCategory={category}
-                                onSelect={setCategory}
-                            />
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={styles.chipsRow}
+                            >
+                                {CATEGORIES.map((cat) => {
+                                    const active = category === cat.id;
+                                    return (
+                                        <TouchableOpacity
+                                            key={cat.id}
+                                            style={[
+                                                styles.chip,
+                                                {
+                                                    backgroundColor: active ? cat.color + '20' : colors.surface,
+                                                    borderColor: active ? cat.color : colors.border,
+                                                },
+                                            ]}
+                                            onPress={() => setCategory(cat.id)}
+                                            activeOpacity={0.75}
+                                        >
+                                            <Ionicons
+                                                name={cat.icon as any}
+                                                size={16}
+                                                color={active ? cat.color : colors.textSecondary}
+                                            />
+                                            <Text
+                                                style={[
+                                                    styles.chipText,
+                                                    { color: active ? cat.color : colors.text },
+                                                ]}
+                                            >
+                                                {cat.name}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </ScrollView>
                         </View>
 
+                        {/* Inline Account Pills */}
                         <View style={styles.formSection}>
                             <Text style={[styles.label, { color: colors.textSecondary }]}>Account</Text>
-                            <AccountPicker
-                                accounts={accounts}
-                                selectedAccountId={accountId}
-                                onSelect={setAccountId}
-                            />
+                            {accounts.length === 0 ? (
+                                <View style={[styles.emptyAccountsBox, { backgroundColor: colors.surfaceVariant, borderColor: colors.border }]}>
+                                    <Ionicons name="wallet-outline" size={18} color={colors.textMuted} />
+                                    <Text style={[styles.emptyAccountsText, { color: colors.textMuted }]}>
+                                        No accounts yet. Add one in the Accounts tab.
+                                    </Text>
+                                </View>
+                            ) : (
+                                <ScrollView
+                                    horizontal
+                                    showsHorizontalScrollIndicator={false}
+                                    contentContainerStyle={styles.chipsRow}
+                                >
+                                    {accounts.map((acct) => {
+                                        const active = accountId === acct.id;
+                                        return (
+                                            <TouchableOpacity
+                                                key={acct.id}
+                                                style={[
+                                                    styles.chip,
+                                                    {
+                                                        backgroundColor: active ? colors.primary + '18' : colors.surface,
+                                                        borderColor: active ? colors.primary : colors.border,
+                                                    },
+                                                ]}
+                                                onPress={() => setAccountId(acct.id)}
+                                                activeOpacity={0.75}
+                                            >
+                                                <Image
+                                                    source={getBankIcon(acct.name, acct.icon)}
+                                                    style={styles.accountIcon}
+                                                    resizeMode="contain"
+                                                />
+                                                <Text
+                                                    style={[
+                                                        styles.chipText,
+                                                        { color: active ? colors.primary : colors.text },
+                                                    ]}
+                                                >
+                                                    {acct.name}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        );
+                                    })}
+                                </ScrollView>
+                            )}
                         </View>
 
+                        {/* Quick Date Chips + Custom Picker */}
                         <View style={styles.formSection}>
                             <Text style={[styles.label, { color: colors.textSecondary }]}>Date</Text>
-                            <TouchableOpacity
-                                style={[styles.dateInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.border }]}
-                                onPress={() => setShowDatePicker(true)}
-                            >
-                                <Ionicons name="calendar" size={20} color={colors.primary} />
-                                <Text style={[styles.dateText, { color: colors.text }]}>
-                                    {formatDate(date)}
-                                </Text>
-                            </TouchableOpacity>
+                            <View style={styles.dateChipsRow}>
+                                <TouchableOpacity
+                                    style={[
+                                        styles.dateChip,
+                                        {
+                                            backgroundColor: todaySelected ? colors.primary + '18' : colors.surface,
+                                            borderColor: todaySelected ? colors.primary : colors.border,
+                                        },
+                                    ]}
+                                    onPress={setToday}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.chipText,
+                                            { color: todaySelected ? colors.primary : colors.text },
+                                        ]}
+                                    >
+                                        Today
+                                    </Text>
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.dateChip,
+                                        {
+                                            backgroundColor: yesterdaySelected ? colors.primary + '18' : colors.surface,
+                                            borderColor: yesterdaySelected ? colors.primary : colors.border,
+                                        },
+                                    ]}
+                                    onPress={setYesterday}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.chipText,
+                                            { color: yesterdaySelected ? colors.primary : colors.text },
+                                        ]}
+                                    >
+                                        Yesterday
+                                    </Text>
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.dateChip,
+                                        styles.customDateChip,
+                                        {
+                                            backgroundColor: customDateSelected ? colors.primary + '18' : colors.surface,
+                                            borderColor: customDateSelected ? colors.primary : colors.border,
+                                        },
+                                    ]}
+                                    onPress={() => setShowDatePicker(true)}
+                                >
+                                    <Ionicons
+                                        name="calendar-outline"
+                                        size={16}
+                                        color={customDateSelected ? colors.primary : colors.textSecondary}
+                                    />
+                                    <Text
+                                        style={[
+                                            styles.chipText,
+                                            { color: customDateSelected ? colors.primary : colors.text },
+                                        ]}
+                                    >
+                                        {customDateSelected ? formatDate(date) : 'Pick Date'}
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+
                             {showDatePicker && (
                                 <DateTimePicker
                                     value={date}
                                     mode="date"
                                     display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                    maximumDate={new Date()}
                                     onChange={(event, selectedDate) => {
                                         setShowDatePicker(false);
                                         if (selectedDate) {
@@ -227,19 +382,23 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                             )}
                         </View>
 
+                        {/* Description */}
                         <View style={styles.formSection}>
                             <Text style={[styles.label, { color: colors.textSecondary }]}>
-                                Description (optional)
+                                Note (optional)
                             </Text>
                             <TextInput
-                                style={[styles.descriptionInput, {
-                                    backgroundColor: colors.surfaceVariant,
-                                    borderColor: colors.border,
-                                    color: colors.text
-                                }]}
+                                style={[
+                                    styles.descriptionInput,
+                                    {
+                                        backgroundColor: colors.surface,
+                                        borderColor: colors.border,
+                                        color: colors.text,
+                                    },
+                                ]}
                                 value={description}
                                 onChangeText={setDescription}
-                                placeholder="Add a note..."
+                                placeholder="Where or what was this for?"
                                 placeholderTextColor={colors.textMuted}
                                 multiline
                                 numberOfLines={2}
@@ -248,20 +407,33 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                     </ScrollView>
 
                     {/* Submit Button */}
-                    <View style={styles.footer}>
+                    <View
+                        style={[
+                            styles.footer,
+                            {
+                                borderTopColor: colors.border,
+                                paddingBottom: Math.max(insets.bottom, 16) + 8,
+                            },
+                        ]}
+                    >
                         <TouchableOpacity
                             style={[styles.submitButton, { backgroundColor: colors.primary }]}
                             onPress={handleSubmit}
                             disabled={loading}
+                            activeOpacity={0.85}
                         >
-                            <Ionicons name="add-circle" size={22} color="#FFFFFF" />
+                            <Ionicons
+                                name={expense ? 'checkmark-circle' : 'add-circle'}
+                                size={22}
+                                color="#FFFFFF"
+                            />
                             <Text style={styles.submitButtonText}>
-                                {loading ? 'Saving...' : (expense ? 'Save Changes' : 'Add Expense')}
+                                {loading ? 'Saving...' : expense ? 'Save Changes' : 'Add Expense'}
                             </Text>
                         </TouchableOpacity>
                     </View>
                 </KeyboardAvoidingView>
-            </SafeAreaView>
+            </View>
         </Modal>
     );
 };
@@ -277,78 +449,117 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: 20,
-        paddingTop: Platform.OS === 'android' ? 50 : 20, // Increased top padding for Android
-        paddingBottom: 20, // Increased bottom padding for easier touch
+        paddingHorizontal: 16,
+        paddingBottom: 14,
         borderBottomWidth: 1,
-        borderBottomColor: 'rgba(0,0,0,0.1)',
-        minHeight: 80, // Enforce minimum height
     },
     closeButton: {
-        padding: 12,
-        marginLeft: -8,
+        padding: 8,
     },
     headerTitle: {
         fontSize: 18,
         fontWeight: '600',
     },
     headerRight: {
-        width: 32,
+        width: 40,
+        alignItems: 'flex-end',
+    },
+    deleteIconBtn: {
+        padding: 8,
     },
     content: {
         flex: 1,
-        padding: 20,
+        paddingHorizontal: 20,
     },
     amountContainer: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        marginVertical: 24,
+        marginVertical: 20,
     },
     currencySymbol: {
-        fontSize: 40,
-        fontWeight: '300',
-        marginRight: 8,
+        fontSize: 36,
+        fontWeight: '400',
+        marginRight: 6,
     },
     amountInput: {
-        fontSize: 56,
+        fontSize: 52,
         fontWeight: '700',
         minWidth: 100,
         textAlign: 'center',
+        fontVariant: ['tabular-nums'],
     },
     formSection: {
         marginBottom: 20,
     },
     label: {
+        fontSize: 12,
+        fontWeight: '600',
+        marginBottom: 10,
+        textTransform: 'uppercase',
+        letterSpacing: 0.6,
+    },
+    chipsRow: {
+        gap: 8,
+        paddingRight: 8,
+    },
+    chip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        borderRadius: 12,
+        borderWidth: 1.5,
+        gap: 6,
+    },
+    chipText: {
         fontSize: 13,
         fontWeight: '600',
-        marginBottom: 8,
-        textTransform: 'uppercase',
-        letterSpacing: 0.5,
     },
-    dateInput: {
+    accountIcon: {
+        width: 18,
+        height: 18,
+    },
+    emptyAccountsBox: {
         flexDirection: 'row',
         alignItems: 'center',
         padding: 14,
         borderRadius: 12,
         borderWidth: 1,
-        gap: 12,
+        gap: 8,
     },
-    dateText: {
-        fontSize: 16,
-        fontWeight: '500',
+    emptyAccountsText: {
+        fontSize: 13,
+    },
+    dateChipsRow: {
+        flexDirection: 'row',
+        gap: 8,
+    },
+    dateChip: {
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderRadius: 12,
+        borderWidth: 1.5,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    customDateChip: {
+        flex: 1,
+        flexDirection: 'row',
+        gap: 6,
     },
     descriptionInput: {
         borderRadius: 12,
         borderWidth: 1,
         padding: 14,
         fontSize: 15,
-        minHeight: 80,
+        minHeight: 74,
         textAlignVertical: 'top',
     },
     footer: {
-        padding: 20,
-        paddingBottom: 32,
+        paddingHorizontal: 20,
+        paddingTop: 12,
+        borderTopWidth: 1,
     },
     submitButton: {
         flexDirection: 'row',

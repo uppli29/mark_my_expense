@@ -9,7 +9,9 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { Budget, BudgetCategory } from '../types';
 import { budgetRepository } from '../database/repositories/budgetRepository';
 import { BudgetCard } from '../components/BudgetCard';
@@ -18,6 +20,7 @@ import { AddBudgetModal } from '../components/AddBudgetModal';
 
 export const BudgetScreen: React.FC = () => {
     const { colors } = useTheme();
+    const insets = useSafeAreaInsets();
     const [loading, setLoading] = useState(true);
     const [budgets, setBudgets] = useState<Budget[]>([]);
     const [refreshKey, setRefreshKey] = useState(0);
@@ -75,7 +78,6 @@ export const BudgetScreen: React.FC = () => {
                 data.categories,
                 refMonth
             );
-            // Refresh detail if it's open
             if (selectedBudget && selectedBudget.id === editingBudget.id) {
                 const updated = await budgetRepository.getById(editingBudget.id);
                 setSelectedBudget(updated);
@@ -130,10 +132,10 @@ export const BudgetScreen: React.FC = () => {
 
     return (
         <View style={[styles.container, { backgroundColor: colors.background }]}>
-            {/* Header */}
-            <View style={[styles.header, { backgroundColor: colors.surface }]}>
-                <Text style={[styles.headerTitle, { color: colors.text }]}>Budgets</Text>
-            </View>
+            <ScreenHeader
+                title="Budgets"
+                subtitle={budgets.length > 0 ? `${budgets.length} active budget${budgets.length !== 1 ? 's' : ''}` : undefined}
+            />
 
             {budgets.length === 0 ? (
                 <View style={styles.emptyState}>
@@ -174,16 +176,22 @@ export const BudgetScreen: React.FC = () => {
                             refreshKey={refreshKey}
                         />
                     ))}
-                    <View style={{ height: 120 }} />
+                    <View style={{ height: 100 }} />
                 </ScrollView>
             )}
 
             {/* FAB */}
             {budgets.length > 0 && (
                 <TouchableOpacity
-                    style={[styles.fab, { backgroundColor: colors.primary }]}
+                    style={[
+                        styles.fab,
+                        {
+                            backgroundColor: colors.primary,
+                            bottom: 20 + Math.max(insets.bottom, 0),
+                        },
+                    ]}
                     onPress={handleNewBudget}
-                    activeOpacity={0.8}
+                    activeOpacity={0.85}
                 >
                     <Ionicons name="add" size={28} color="#FFFFFF" />
                 </TouchableOpacity>
@@ -225,23 +233,6 @@ const styles = StyleSheet.create({
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
-    },
-    header: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingTop: 60,
-        paddingBottom: 20,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 8,
-        elevation: 2,
-    },
-    headerTitle: {
-        fontSize: 28,
-        fontWeight: '700',
     },
     content: {
         flex: 1,
@@ -287,17 +278,16 @@ const styles = StyleSheet.create({
     fab: {
         position: 'absolute',
         right: 20,
-        bottom: 100,
-        width: 60,
-        height: 60,
-        borderRadius: 30,
+        width: 58,
+        height: 58,
+        borderRadius: 29,
         justifyContent: 'center',
         alignItems: 'center',
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
+        shadowOpacity: 0.25,
         shadowRadius: 8,
-        elevation: 8,
+        elevation: 6,
         zIndex: 999,
     },
 });

@@ -1,22 +1,31 @@
 /**
  * SMS Sync Service
- * Handles SMS permissions and scanning SMS inbox for transaction messages.
- * Note: Real-time SMS listening has been removed to ensure build stability.
+ * Handles SMS permissions, inbox scanning, and real-time Headless JS SMS handling.
  */
-import { Platform, PermissionsAndroid } from 'react-native';
+import { Platform, PermissionsAndroid, DeviceEventEmitter } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
 import SmsAndroid from 'react-native-get-sms-android';
 import { parseSMS, ParsedTransaction, getBankDisplayName } from './smsParser';
 import { expenseRepository } from '../database/repositories/expenseRepository';
 import { accountRepository } from '../database/repositories/accountRepository';
 import { getDatabase } from '../database/database';
+import { saveWidgetData } from '../utils/widgetStorage';
+import { formatCurrency } from '../utils/dateUtils';
+import { categorizeTransaction } from './categorizerService';
+import { getCategoryById } from '../constants/categories';
 
 // Storage keys
 const STORAGE_KEY_SCAN_DURATION = '@sms_scan_duration';
+const STORAGE_KEY_AUTO_TRACK = '@sms_auto_track_enabled';
+
+// Event emitted when a new expense is logged from an incoming SMS
+export const SMS_EXPENSE_ADDED_EVENT = 'SMS_EXPENSE_ADDED';
 
 // SMS Permission status
 export interface SMSPermissionStatus {
     hasReadSmsPermission: boolean;
+    hasReceiveSmsPermission: boolean;
 }
 
 // Settings for SMS feature
@@ -46,30 +55,41 @@ export function isSMSSupported(): boolean {
  */
 export async function checkSMSPermissions(): Promise<SMSPermissionStatus> {
     if (!isSMSSupported()) {
-        return { hasReadSmsPermission: false };
+        return { hasReadSmsPermission: false, hasReceiveSmsPermission: false };
     }
     try {
-        const hasReadSms = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+        const [hasReadSms, hasReceiveSms] = await Promise.all([
+            PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS),
+            PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS),
+        ]);
 
         return {
             hasReadSmsPermission: hasReadSms,
+            hasReceiveSmsPermission: hasReceiveSms,
         };
     } catch (error) {
         console.error('Error checking SMS permissions:', error);
-        return { hasReadSmsPermission: false };
+        return { hasReadSmsPermission: false, hasReceiveSmsPermission: false };
     }
 }
 
 /**
- * Request SMS permissions
+ * Request SMS permissions (READ_SMS + RECEIVE_SMS)
  */
 export async function requestSMSPermissions(): Promise<boolean> {
     if (!isSMSSupported()) {
         return false;
     }
     try {
-        const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS);
-        return granted === PermissionsAndroid.RESULTS.GRANTED;
+        const results = await PermissionsAndroid.requestMultiple([
+            PermissionsAndroid.PERMISSIONS.READ_SMS,
+            PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+        ]);
+        const readGranted =
+            results[PermissionsAndroid.PERMISSIONS.READ_SMS] === PermissionsAndroid.RESULTS.GRANTED;
+        const receiveGranted =
+            results[PermissionsAndroid.PERMISSIONS.RECEIVE_SMS] === PermissionsAndroid.RESULTS.GRANTED;
+        return readGranted && receiveGranted;
     } catch (error) {
         console.error('Error requesting SMS permissions:', error);
         return false;
@@ -166,11 +186,14 @@ async function createExpenseFromTransaction(
             transaction.accountLast4
         );
 
-        // Create expense with "others" category and full SMS as description
+        // Auto-categorize using learned merchant rules and keyword matching
+        const category = await categorizeTransaction(transaction.merchant, transaction.rawMessage);
+
+        // Create expense with auto-detected category and full SMS as description
         const expenseId = await expenseRepository.create(
             accountId,
             transaction.amount,
-            'others', // Default category
+            category,
             new Date(transaction.timestamp),
             transaction.rawMessage // Full SMS body as description
         );
@@ -340,10 +363,117 @@ export async function scanSMSInbox(): Promise<SMSScanResult> {
 }
 
 /**
+ * Get whether automatic logging on incoming SMS is enabled (defaults to true)
+ */
+export async function getAutoTrackEnabled(): Promise<boolean> {
+    try {
+        const value = await AsyncStorage.getItem(STORAGE_KEY_AUTO_TRACK);
+        return value === null ? true : value === 'true';
+    } catch (error) {
+        console.error('Error reading auto-track setting:', error);
+        return true;
+    }
+}
+
+/**
+ * Enable or disable automatic logging on incoming SMS
+ */
+export async function setAutoTrackEnabled(enabled: boolean): Promise<void> {
+    try {
+        await AsyncStorage.setItem(STORAGE_KEY_AUTO_TRACK, String(enabled));
+    } catch (error) {
+        console.error('Error saving auto-track setting:', error);
+    }
+}
+
+/**
+ * Refresh the Android home widget with the current month's total spend
+ */
+async function refreshMonthlyWidget(): Promise<void> {
+    try {
+        const now = new Date();
+        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+        const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+        const monthlyTotal = await expenseRepository.getTotalSpend(startOfMonth, endOfMonth);
+        saveWidgetData(monthlyTotal);
+    } catch (error) {
+        console.error('Error refreshing widget after SMS:', error);
+    }
+}
+
+/**
+ * Show a local notification when an incoming SMS expense is auto-logged
+ */
+async function notifyAutoLoggedExpense(
+    transaction: ParsedTransaction,
+    categoryId: string
+): Promise<void> {
+    try {
+        const { status } = await Notifications.getPermissionsAsync();
+        if (status !== 'granted') return;
+
+        const bankName = getBankDisplayName(transaction.bank);
+        const accountSuffix = transaction.accountLast4 ? ` *${transaction.accountLast4}` : '';
+        const merchantSuffix = transaction.merchant ? ` at ${transaction.merchant}` : '';
+        const categoryName = getCategoryById(categoryId).name;
+
+        await Notifications.scheduleNotificationAsync({
+            content: {
+                title: `Expense Logged: ${formatCurrency(transaction.amount)}`,
+                body: `${categoryName} • ${bankName}${accountSuffix}${merchantSuffix}`,
+                sound: 'default',
+            },
+            trigger: null,
+        });
+    } catch (error) {
+        console.error('Error showing SMS expense notification:', error);
+    }
+}
+
+export interface IncomingSmsPayload {
+    sender?: string;
+    body?: string;
+    timestamp?: number;
+}
+
+/**
+ * Headless JS task handler invoked by SmsHeadlessService when an SMS arrives.
+ */
+export async function handleIncomingSmsTask(data: IncomingSmsPayload): Promise<void> {
+    if (!isSMSSupported()) return;
+
+    const autoTrack = await getAutoTrackEnabled();
+    if (!autoTrack) return;
+
+    const sender = data?.sender || '';
+    const body = data?.body || '';
+    const timestamp = typeof data?.timestamp === 'number' && data.timestamp > 0
+        ? data.timestamp
+        : Date.now();
+
+    if (!body.trim()) return;
+
+    const transaction = parseSMS(sender, body, timestamp);
+    if (!transaction || !transaction.isDebit) return;
+
+    const expenseId = await createExpenseFromTransaction(transaction);
+    if (!expenseId) return;
+
+    const category = await categorizeTransaction(transaction.merchant, transaction.rawMessage);
+
+    await Promise.all([
+        refreshMonthlyWidget(),
+        notifyAutoLoggedExpense(transaction, category),
+    ]);
+
+    DeviceEventEmitter.emit(SMS_EXPENSE_ADDED_EVENT, { expenseId, transaction });
+}
+
+/**
  * [Deprecated] Real-time SMS listener is no longer supported
  */
 export async function startSMSListener(): Promise<boolean> {
-    console.log('startSMSListener is deprecated and does nothing.');
+    console.log('startSMSListener is deprecated; real-time SMS is handled via Headless JS.');
     return false;
 }
 
@@ -372,7 +502,7 @@ export function getSMSSettings(): SMSSettings {
  * Initialize SMS service on app start
  */
 export async function initSMSService(): Promise<void> {
-    console.log('SMS service initialized (manual scan mode).');
+    console.log('SMS service initialized.');
 }
 
 // Export the service object for easier access
@@ -388,4 +518,8 @@ export const smsListenerService = {
     scanSMSInbox,
     getScanDuration,
     setScanDuration,
+    getAutoTrackEnabled,
+    setAutoTrackEnabled,
+    handleIncomingSmsTask,
+    SMS_EXPENSE_ADDED_EVENT,
 };

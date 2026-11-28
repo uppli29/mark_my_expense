@@ -1,0 +1,47 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    match /users/{userId}/backups/{backupId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && request.resource.data.backupId == backupId
+        && request.resource.data.status in ['uploading', 'complete', 'failed']
+        && request.resource.data.schemaVersion is int
+        && request.resource.data.chunkCount is int
+        && request.resource.data.chunkCount >= 0
+        && request.resource.data.chunkCount <= 500
+        && request.resource.data.checksum is string;
+
+      match /chunks/{chunkId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.backupId == backupId
+          && request.resource.data.chunkIndex is int
+          && request.resource.data.chunkIndex >= 0
+          && request.resource.data.table in ['accounts', 'expenses', 'budgets', 'budget_categories', 'processed_sms_hashes']
+          && request.resource.data.rows is list
+          && request.resource.data.rowCount is int
+          && request.resource.data.rowCount <= 300;
+      }
+    }
+
+    match /users/{userId}/meta/{docId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && docId == 'latest'
+        && request.resource.data.backupId is string
+        && request.resource.data.completedAt is string
+        && request.resource.data.schemaVersion is int
+        && request.resource.data.checksum is string;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

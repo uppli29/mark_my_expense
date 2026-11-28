@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, Dimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { getCardSurfaceStyle } from '../constants/theme';
 import { CategorySummary } from '../types';
 import { getCategoryById, getCategoryColor } from '../constants/categories';
 import { formatCurrency } from '../utils/dateUtils';
@@ -19,7 +20,8 @@ export const ExpensePieChart: React.FC<ExpensePieChartProps> = ({
     title,
     total
 }) => {
-    const { colors } = useTheme();
+    const { colors, isDark } = useTheme();
+    const cardSurface = getCardSurfaceStyle(colors, isDark);
 
     const chartData = useMemo(() => {
         if (data.length === 0) return [];
@@ -48,7 +50,7 @@ export const ExpensePieChart: React.FC<ExpensePieChartProps> = ({
 
     if (data.length === 0) {
         return (
-            <View style={[styles.container, { backgroundColor: colors.surface }]}>
+            <View style={[styles.container, cardSurface, { padding: containerPadding }]}>
                 {title && (
                     <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
                 )}
@@ -62,7 +64,7 @@ export const ExpensePieChart: React.FC<ExpensePieChartProps> = ({
     }
 
     return (
-        <View style={[styles.container, { backgroundColor: colors.surface, padding: containerPadding }]}>
+        <View style={[styles.container, cardSurface, { padding: containerPadding }]}>
             {title && (
                 <View style={styles.header}>
                     <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
