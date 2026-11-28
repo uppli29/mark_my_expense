@@ -26,7 +26,19 @@ npm install
 
 > **Note**: If you encounter peer dependency issues, try `npm install --legacy-peer-deps`
 
-### Step 2: Start Development Server
+### Step 2: Configure Firebase (`google-services.json`)
+
+`google-services.json` is excluded from Git for security. On a new machine, place it in the project root (`./google-services.json`) using one of these methods:
+
+- **Firebase Console**: Open [Firebase Console](https://console.firebase.google.com/) → project `mark-my-expense-b1398` → **Project settings** → **Your apps** → select `com.zenitsu29.expense_tracker_mobile` → **Download `google-services.json`**.
+- **Firebase CLI**:
+  ```bash
+  firebase login
+  firebase apps:sdkconfig android -p mark-my-expense-b1398 > google-services.json
+  ```
+- **Google Sign-In Debug Builds**: Add your new machine's debug keystore SHA-1 fingerprint under **Project settings → Your apps → Add fingerprint** in Firebase Console so Google Sign-In works in debug builds.
+
+### Step 3: Start Development Server
 
 ```bash
 # Standard mode (requires same WiFi network)
@@ -34,6 +46,9 @@ npx expo start
 
 # Tunnel mode (works across networks)
 npx expo start --tunnel
+
+# Native Android development build (required for Firebase, SMS, and Widget modules)
+npm run android
 ```
 
 This will display a QR code in your terminal.
@@ -123,34 +138,41 @@ npx expo start --clear
 - Category filter dropdown
 - 6-month spending trend graph
 - Category breakdown chart
-- Full expense list with edit/delete
+- Full expense list with edit, swipe-to-delete, and multi-select delete
+
+### Budget
+- Monthly, yearly, and one-time budgets
+- Per-category spending limits and progress tracking
 
 ### Accounts
 - Add bank accounts and cards
 - Custom bank icons
-- Export expenses to CSV
-- Import expenses from CSV
-- Download sample CSV format
+- View per-account expenses
 
-### Settings (NEW)
+### Settings
+- **Cloud Backup & Restore**: Google Sign-In, Firestore backup/restore, and JSON snapshot export/import
+- **Data Management**: Export expenses to CSV, import from CSV, and download sample CSV format
+- **App Lock**: Biometric / device passcode lock on launch and background resume
 - **Daily Reminder**: Toggle 9 PM expense logging reminder
 - **Weekly Summary**: Toggle Sunday 9 PM spending summary
 - **Test Notifications**: Verify notifications work
-- **Erase All Data**: Delete all accounts and expenses
+- **Erase All Data**: Delete all accounts, expenses, and budgets
 
 ---
 
 ## Data Storage
 
-All data is stored **locally on your device** using SQLite:
+All primary data is stored **locally on your device** using SQLite:
 - Location: `expense_tracker.db` in app's private directory
-- No cloud sync (fully offline)
+- Offline-first with optional manual cloud backup to Cloud Firestore
 - Data persists across app updates
 
 ### Database Tables
 
 1. **accounts**: Bank accounts and cards
 2. **expenses**: All expense records
+3. **budgets** & **budget_categories**: Budget definitions and category limits
+4. **processed_sms_hashes** & **merchant_rules**: SMS deduplication and auto-categorization rules
 
 See [Architecture Guide](./docs/ARCHITECTURE.md) for detailed schema.
 
