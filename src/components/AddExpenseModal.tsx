@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
     View,
     Text,
@@ -12,12 +12,13 @@ import {
     Alert,
     ActivityIndicator,
     Image,
+    SafeAreaView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
-import { CATEGORIES } from '../constants/categories';
+import { CATEGORIES, getCategoryById } from '../constants/categories';
 import { Account, ExpenseWithAccount } from '../types';
 import { formatDate, isToday, isYesterday } from '../utils/dateUtils';
 import { getBankIcon } from '../utils/bankIcons';
@@ -37,6 +38,8 @@ interface AddExpenseModalProps {
     expense?: ExpenseWithAccount | null;
 }
 
+const TOP_CATEGORY_IDS = ['food', 'groceries', 'transport', 'shopping', 'bills', 'health', 'others'];
+
 export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
     visible,
     onClose,
@@ -55,6 +58,8 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
     const [loading, setLoading] = useState(false);
     const [deleting, setDeleting] = useState(false);
     const [showDatePicker, setShowDatePicker] = useState(false);
+    const [showAllCategories, setShowAllCategories] = useState(false);
+    const [categorySearch, setCategorySearch] = useState('');
 
     useEffect(() => {
         if (visible) {
@@ -71,8 +76,35 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                 setDate(new Date());
                 setDescription('');
             }
+            setCategorySearch('');
+            setShowAllCategories(false);
         }
     }, [visible, accounts, expense]);
+
+    // Always keep the selected category visible in the inline wrapped chips (first if not in top list)
+    const visibleCategories = useMemo(() => {
+        const topCats = TOP_CATEGORY_IDS.map((id) => getCategoryById(id));
+        const isInTop = topCats.some((c) => c.id === category);
+        if (isInTop) {
+            return topCats;
+        }
+        const selectedCat = getCategoryById(category);
+        return [selectedCat, ...topCats.slice(0, TOP_CATEGORY_IDS.length - 1)];
+    }, [category]);
+
+    // Always place the selected account first so it is immediately visible
+    const orderedAccounts = useMemo(() => {
+        if (!accountId) return accounts;
+        const selected = accounts.find((a) => a.id === accountId);
+        if (!selected) return accounts;
+        return [selected, ...accounts.filter((a) => a.id !== accountId)];
+    }, [accounts, accountId]);
+
+    const filteredAllCategories = useMemo(() => {
+        const q = categorySearch.trim().toLowerCase();
+        if (!q) return CATEGORIES;
+        return CATEGORIES.filter((c) => c.name.toLowerCase().includes(q));
+    }, [categorySearch]);
 
     const handleSubmit = async () => {
         if (!amount || parseFloat(amount) <= 0) {
@@ -128,9 +160,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
         );
     };
 
-    const setToday = () => {
-        setDate(new Date());
-    };
+    const setToday = () => setDate(new Date());
 
     const setYesterday = () => {
         const d = new Date();
@@ -202,15 +232,11 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                             />
                         </View>
 
-                        {/* Inline Category Chips */}
+                        {/* Wrapped Category Chips + More */}
                         <View style={styles.formSection}>
                             <Text style={[styles.label, { color: colors.textSecondary }]}>Category</Text>
-                            <ScrollView
-                                horizontal
-                                showsHorizontalScrollIndicator={false}
-                                contentContainerStyle={styles.chipsRow}
-                            >
-                                {CATEGORIES.map((cat) => {
+                            <View style={styles.wrappedChips}>
+                                {visibleCategories.map((cat) => {
                                     const active = category === cat.id;
                                     return (
                                         <TouchableOpacity
@@ -241,10 +267,27 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                                         </TouchableOpacity>
                                     );
                                 })}
-                            </ScrollView>
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.chip,
+                                        {
+                                            backgroundColor: colors.surfaceVariant,
+                                            borderColor: colors.border,
+                                        },
+                                    ]}
+                                    onPress={() => setShowAllCategories(true)}
+                                    activeOpacity={0.75}
+                                >
+                                    <Ionicons name="grid-outline" size={15} color={colors.primary} />
+                                    <Text style={[styles.chipText, { color: colors.primary }]}>
+                                        More
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
                         </View>
 
-                        {/* Inline Account Pills */}
+                        {/* Wrapped Account Pills (selected always first) */}
                         <View style={styles.formSection}>
                             <Text style={[styles.label, { color: colors.textSecondary }]}>Account</Text>
                             {accounts.length === 0 ? (
@@ -255,12 +298,8 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                                     </Text>
                                 </View>
                             ) : (
-                                <ScrollView
-                                    horizontal
-                                    showsHorizontalScrollIndicator={false}
-                                    contentContainerStyle={styles.chipsRow}
-                                >
-                                    {accounts.map((acct) => {
+                                <View style={styles.wrappedChips}>
+                                    {orderedAccounts.map((acct) => {
                                         const active = accountId === acct.id;
                                         return (
                                             <TouchableOpacity
@@ -291,7 +330,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                                             </TouchableOpacity>
                                         );
                                     })}
-                                </ScrollView>
+                                </View>
                             )}
                         </View>
 
@@ -372,7 +411,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                                     mode="date"
                                     display={Platform.OS === 'ios' ? 'spinner' : 'default'}
                                     maximumDate={new Date()}
-                                    onChange={(event, selectedDate) => {
+                                    onChange={(_event, selectedDate) => {
                                         setShowDatePicker(false);
                                         if (selectedDate) {
                                             setDate(selectedDate);
@@ -434,6 +473,84 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                     </View>
                 </KeyboardAvoidingView>
             </View>
+
+            {/* All Categories 3-Column Grid Modal */}
+            <Modal
+                visible={showAllCategories}
+                transparent
+                animationType="slide"
+                onRequestClose={() => setShowAllCategories(false)}
+            >
+                <View style={styles.catModalOverlay}>
+                    <SafeAreaView style={[styles.catModalSheet, { backgroundColor: colors.background }]}>
+                        <View style={[styles.catModalHeader, { borderBottomColor: colors.border }]}>
+                            <Text style={[styles.catModalTitle, { color: colors.text }]}>
+                                All Categories
+                            </Text>
+                            <TouchableOpacity onPress={() => setShowAllCategories(false)}>
+                                <Ionicons name="close" size={24} color={colors.text} />
+                            </TouchableOpacity>
+                        </View>
+
+                        <View style={[styles.catSearchBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                            <Ionicons name="search" size={17} color={colors.textMuted} />
+                            <TextInput
+                                style={[styles.catSearchInput, { color: colors.text }]}
+                                value={categorySearch}
+                                onChangeText={setCategorySearch}
+                                placeholder="Search category..."
+                                placeholderTextColor={colors.textMuted}
+                            />
+                            {categorySearch.length > 0 && (
+                                <TouchableOpacity onPress={() => setCategorySearch('')}>
+                                    <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+                                </TouchableOpacity>
+                            )}
+                        </View>
+
+                        <ScrollView
+                            contentContainerStyle={styles.catGrid}
+                            keyboardShouldPersistTaps="handled"
+                            showsVerticalScrollIndicator={false}
+                        >
+                            {filteredAllCategories.map((cat) => {
+                                const active = category === cat.id;
+                                return (
+                                    <TouchableOpacity
+                                        key={cat.id}
+                                        style={[
+                                            styles.catGridTile,
+                                            {
+                                                backgroundColor: active ? cat.color + '18' : colors.surface,
+                                                borderColor: active ? cat.color : colors.border,
+                                            },
+                                        ]}
+                                        onPress={() => {
+                                            setCategory(cat.id);
+                                            setShowAllCategories(false);
+                                            setCategorySearch('');
+                                        }}
+                                        activeOpacity={0.75}
+                                    >
+                                        <View style={[styles.catGridIcon, { backgroundColor: cat.color + '20' }]}>
+                                            <Ionicons name={cat.icon as any} size={22} color={cat.color} />
+                                        </View>
+                                        <Text
+                                            style={[
+                                                styles.catGridLabel,
+                                                { color: active ? cat.color : colors.text },
+                                            ]}
+                                            numberOfLines={1}
+                                        >
+                                            {cat.name}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </ScrollView>
+                    </SafeAreaView>
+                </View>
+            </Modal>
         </Modal>
     );
 };
@@ -475,7 +592,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        marginVertical: 20,
+        marginVertical: 18,
     },
     currencySymbol: {
         fontSize: 36,
@@ -499,15 +616,16 @@ const styles = StyleSheet.create({
         textTransform: 'uppercase',
         letterSpacing: 0.6,
     },
-    chipsRow: {
+    wrappedChips: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
         gap: 8,
-        paddingRight: 8,
     },
     chip: {
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 12,
-        paddingVertical: 10,
+        paddingVertical: 9,
         borderRadius: 12,
         borderWidth: 1.5,
         gap: 6,
@@ -573,5 +691,69 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 16,
         fontWeight: '600',
+    },
+    catModalOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0, 0, 0, 0.5)',
+        justifyContent: 'flex-end',
+    },
+    catModalSheet: {
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        maxHeight: '82%',
+    },
+    catModalHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        padding: 20,
+        borderBottomWidth: 1,
+    },
+    catModalTitle: {
+        fontSize: 18,
+        fontWeight: '600',
+    },
+    catSearchBox: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderWidth: 1,
+        borderRadius: 12,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        marginHorizontal: 16,
+        marginTop: 12,
+        gap: 8,
+    },
+    catSearchInput: {
+        flex: 1,
+        fontSize: 14,
+        paddingVertical: 2,
+    },
+    catGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        padding: 12,
+        gap: 10,
+    },
+    catGridTile: {
+        width: '31%',
+        paddingVertical: 14,
+        paddingHorizontal: 8,
+        borderRadius: 14,
+        borderWidth: 1.5,
+        alignItems: 'center',
+        gap: 8,
+    },
+    catGridIcon: {
+        width: 42,
+        height: 42,
+        borderRadius: 12,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    catGridLabel: {
+        fontSize: 12,
+        fontWeight: '600',
+        textAlign: 'center',
     },
 });
