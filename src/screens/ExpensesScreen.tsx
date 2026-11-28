@@ -27,7 +27,7 @@ import { expenseRepository } from '../database/repositories/expenseRepository';
 import { accountRepository } from '../database/repositories/accountRepository';
 import { Account, ExpenseWithAccount, CategorySummary } from '../types';
 import {
-    getLast7Days,
+    getStartOfMonth,
     getToday,
     formatCurrency,
     formatDateShort,
@@ -53,7 +53,7 @@ export const ExpensesScreen: React.FC = () => {
     const [loading, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState<ActiveTab>('transactions');
 
-    const [startDate, setStartDate] = useState(getLast7Days());
+    const [startDate, setStartDate] = useState(getStartOfMonth());
     const [endDate, setEndDate] = useState(getToday());
     const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
     const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -120,32 +120,41 @@ export const ExpensesScreen: React.FC = () => {
         setSelectedExpense(null);
     };
 
-    const handleUpdateExpense = async (data: {
+    const handleSubmitExpense = async (data: {
         amount: number;
         category: string;
         account_id: number;
         date: Date;
         description: string;
     }) => {
-        if (!selectedExpense) return;
         try {
-            await expenseRepository.update(
-                selectedExpense.id,
-                data.account_id,
-                data.amount,
-                data.category,
-                data.date,
-                data.description
-            );
-            if (data.category !== selectedExpense.category) {
-                await learnMerchantRule(
-                    data.description || selectedExpense.description,
-                    data.category
+            if (selectedExpense) {
+                await expenseRepository.update(
+                    selectedExpense.id,
+                    data.account_id,
+                    data.amount,
+                    data.category,
+                    data.date,
+                    data.description
+                );
+                if (data.category !== selectedExpense.category) {
+                    await learnMerchantRule(
+                        data.description || selectedExpense.description,
+                        data.category
+                    );
+                }
+            } else {
+                await expenseRepository.create(
+                    data.account_id,
+                    data.amount,
+                    data.category,
+                    data.date,
+                    data.description
                 );
             }
             loadData();
         } catch (error) {
-            console.error('Failed to update expense:', error);
+            console.error('Failed to save expense:', error);
             throw error;
         }
     };
@@ -494,6 +503,28 @@ export const ExpensesScreen: React.FC = () => {
                             />
                         </TouchableOpacity>
                     )}
+
+                    {(selectedAccountId !== null || selectedCategory !== null || searchQuery.trim().length > 0) && (
+                        <TouchableOpacity
+                            style={[
+                                styles.filterChip,
+                                {
+                                    backgroundColor: colors.error + '14',
+                                    borderColor: colors.error + '40',
+                                },
+                            ]}
+                            onPress={() => {
+                                setSelectedAccountId(null);
+                                setSelectedCategory(null);
+                                setSearchQuery('');
+                            }}
+                        >
+                            <Ionicons name="close-circle-outline" size={14} color={colors.error} />
+                            <Text style={[styles.filterChipText, { color: colors.error }]}>
+                                Clear
+                            </Text>
+                        </TouchableOpacity>
+                    )}
                 </ScrollView>
             </View>
 
@@ -678,11 +709,31 @@ export const ExpensesScreen: React.FC = () => {
                 </View>
             </Modal>
 
+            {/* Floating Add Button */}
+            {!isSelecting && (
+                <TouchableOpacity
+                    style={[
+                        styles.fab,
+                        {
+                            backgroundColor: colors.primary,
+                            bottom: 20 + Math.max(insets.bottom, 0),
+                        },
+                    ]}
+                    onPress={() => {
+                        setSelectedExpense(null);
+                        setModalVisible(true);
+                    }}
+                    activeOpacity={0.85}
+                >
+                    <Ionicons name="add" size={28} color="#FFFFFF" />
+                </TouchableOpacity>
+            )}
+
             <AddExpenseModal
                 visible={modalVisible}
                 onClose={handleModalClose}
-                onSubmit={handleUpdateExpense}
-                onDelete={handleDeleteExpense}
+                onSubmit={handleSubmitExpense}
+                onDelete={selectedExpense ? handleDeleteExpense : undefined}
                 accounts={accounts}
                 expense={selectedExpense}
             />
@@ -903,5 +954,20 @@ const styles = StyleSheet.create({
     sheetOptionText: {
         fontSize: 15,
         fontWeight: '600',
+    },
+    fab: {
+        position: 'absolute',
+        right: 20,
+        width: 58,
+        height: 58,
+        borderRadius: 29,
+        justifyContent: 'center',
+        alignItems: 'center',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.25,
+        shadowRadius: 8,
+        elevation: 6,
+        zIndex: 999,
     },
 });

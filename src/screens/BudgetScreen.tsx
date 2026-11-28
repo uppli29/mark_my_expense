@@ -11,19 +11,22 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
+import { getCardSurfaceStyle } from '../constants/theme';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Budget, BudgetCategory } from '../types';
 import { budgetRepository } from '../database/repositories/budgetRepository';
+import { formatCurrency } from '../utils/dateUtils';
 import { BudgetCard } from '../components/BudgetCard';
 import { BudgetDetailModal } from '../components/BudgetDetailModal';
 import { AddBudgetModal } from '../components/AddBudgetModal';
 
 export const BudgetScreen: React.FC = () => {
-    const { colors } = useTheme();
+    const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
     const [loading, setLoading] = useState(true);
     const [budgets, setBudgets] = useState<Budget[]>([]);
     const [refreshKey, setRefreshKey] = useState(0);
+    const [summary, setSummary] = useState({ totalLimit: 0, totalSpent: 0 });
 
     // Modal states
     const [showAddBudget, setShowAddBudget] = useState(false);
@@ -36,6 +39,12 @@ export const BudgetScreen: React.FC = () => {
         try {
             const data = await budgetRepository.getAll();
             setBudgets(data);
+            const progresses = await Promise.all(
+                data.map((b) => budgetRepository.getTotalProgress(b.id))
+            );
+            const totalLimit = progresses.reduce((sum, p) => sum + p.totalLimit, 0);
+            const totalSpent = progresses.reduce((sum, p) => sum + p.totalSpent, 0);
+            setSummary({ totalLimit, totalSpent });
         } catch (error) {
             console.error('Failed to load budgets:', error);
         } finally {
@@ -166,7 +175,41 @@ export const BudgetScreen: React.FC = () => {
                     style={styles.content}
                     showsVerticalScrollIndicator={false}
                 >
-                    <View style={{ height: 16 }} />
+                    {/* Overall Budget Summary */}
+                    <View style={[styles.summaryCard, getCardSurfaceStyle(colors, isDark)]}>
+                        <View style={styles.summaryCol}>
+                            <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>Budgeted</Text>
+                            <Text style={[styles.summaryValue, { color: colors.text }]}>
+                                {formatCurrency(summary.totalLimit)}
+                            </Text>
+                        </View>
+                        <View style={[styles.summaryDivider, { backgroundColor: colors.border }]} />
+                        <View style={styles.summaryCol}>
+                            <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>Spent</Text>
+                            <Text style={[styles.summaryValue, { color: colors.primary }]}>
+                                {formatCurrency(summary.totalSpent)}
+                            </Text>
+                        </View>
+                        <View style={[styles.summaryDivider, { backgroundColor: colors.border }]} />
+                        <View style={styles.summaryCol}>
+                            <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>
+                                {summary.totalSpent > summary.totalLimit ? 'Over' : 'Left'}
+                            </Text>
+                            <Text
+                                style={[
+                                    styles.summaryValue,
+                                    {
+                                        color:
+                                            summary.totalSpent > summary.totalLimit
+                                                ? colors.error
+                                                : colors.success,
+                                    },
+                                ]}
+                            >
+                                {formatCurrency(Math.abs(summary.totalLimit - summary.totalSpent))}
+                            </Text>
+                        </View>
+                    </View>
                     {budgets.map((budget) => (
                         <BudgetCard
                             key={budget.id}
@@ -236,6 +279,36 @@ const styles = StyleSheet.create({
     },
     content: {
         flex: 1,
+    },
+    summaryCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginHorizontal: 16,
+        marginTop: 16,
+        marginBottom: 14,
+        paddingVertical: 14,
+        paddingHorizontal: 12,
+        borderRadius: 16,
+    },
+    summaryCol: {
+        flex: 1,
+        alignItems: 'center',
+    },
+    summaryLabel: {
+        fontSize: 11,
+        fontWeight: '600',
+        textTransform: 'uppercase',
+        letterSpacing: 0.4,
+        marginBottom: 4,
+    },
+    summaryValue: {
+        fontSize: 15,
+        fontWeight: '700',
+        fontVariant: ['tabular-nums'],
+    },
+    summaryDivider: {
+        width: 1,
+        height: 28,
     },
     emptyState: {
         flex: 1,

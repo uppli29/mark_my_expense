@@ -4,6 +4,7 @@
     },
     "build": {
         "preview": {
+            "node": "24.0.0",
             "android": {
                 "buildType": "apk"
             }

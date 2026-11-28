@@ -57,11 +57,10 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
         }
     };
 
-    const setPreset = (preset: 'week' | 'month' | '3months' | 'all') => {
+    const setPreset = (preset: 'week' | 'month' | 'lastMonth' | '3months' | 'all') => {
         const today = new Date();
-        // today.setHours(23, 59, 59, 999); // No need to set time strict here, passing Date object is enough usually, but keeping consistency
-
         let start = new Date();
+        let end = today;
 
         switch (preset) {
             case 'week':
@@ -69,6 +68,10 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                 break;
             case 'month':
                 start = new Date(today.getFullYear(), today.getMonth(), 1);
+                break;
+            case 'lastMonth':
+                start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+                end = new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59, 999);
                 break;
             case '3months':
                 start = new Date(today.getFullYear(), today.getMonth() - 2, 1);
@@ -78,13 +81,22 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                 break;
         }
 
-        // start.setHours(0, 0, 0, 0);
         onStartDateChange(start);
-        onEndDateChange(today);
+        onEndDateChange(end);
     };
 
     const activePreset = useMemo(() => {
         const today = new Date();
+
+        const lastMonthStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+        const lastMonthEnd = new Date(today.getFullYear(), today.getMonth(), 0);
+        if (
+            startDate.toDateString() === lastMonthStart.toDateString() &&
+            endDate.toDateString() === lastMonthEnd.toDateString()
+        ) {
+            return 'lastMonth';
+        }
+
         if (endDate.toDateString() !== today.toDateString()) return null;
 
         const weekStart = new Date();
@@ -113,8 +125,9 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
             >
                 {(
                     [
-                        { key: 'week', label: '7 Days' },
                         { key: 'month', label: 'This Month' },
+                        { key: 'lastMonth', label: 'Last Month' },
+                        { key: 'week', label: '7 Days' },
                         { key: '3months', label: 'Last 3 Months' },
                         { key: 'all', label: 'All Time' },
                     ] as const
