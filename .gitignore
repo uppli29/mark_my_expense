@@ -45,3 +45,4 @@ finart*
 google-services.json
 GoogleService-Info.plist
 .firebase/
+.firebaserc

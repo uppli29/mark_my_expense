@@ -4,14 +4,5 @@
     "location": "asia-south1",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
-  },
-  "auth": {
-    "providers": {
-      "emailPassword": false,
-      "googleSignIn": {
-        "oAuthBrandDisplayName": "Mark My Expense",
-        "supportEmail": "upplisuppli@gmail.com"
-      }
-    }
   }
 }
