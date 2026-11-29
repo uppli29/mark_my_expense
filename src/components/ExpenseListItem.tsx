@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { FONTS } from '../constants/theme';
 import { ExpenseWithAccount } from '../types';
 import { getCategoryById } from '../constants/categories';
 import { formatCurrency, getRelativeDay } from '../utils/dateUtils';
@@ -423,7 +424,7 @@ const styles = StyleSheet.create({
     },
     categoryName: {
         fontSize: 15,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
         marginBottom: 2,
     },
     subDetails: {
@@ -432,6 +433,7 @@ const styles = StyleSheet.create({
     },
     accountName: {
         fontSize: 12,
+        fontFamily: FONTS.regular,
     },
     dot: {
         marginHorizontal: 6,
@@ -439,6 +441,7 @@ const styles = StyleSheet.create({
     },
     description: {
         fontSize: 12,
+        fontFamily: FONTS.regular,
         flex: 1,
     },
     rightSection: {
@@ -446,11 +449,12 @@ const styles = StyleSheet.create({
     },
     amount: {
         fontSize: 15,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
         marginBottom: 2,
         fontVariant: ['tabular-nums'],
     },
     date: {
         fontSize: 11,
+        fontFamily: FONTS.regular,
     },
 });

@@ -55,6 +55,13 @@ export const RADIUS = {
     pill: 999,
 } as const;
 
+export const FONTS = {
+    regular: 'Inter_400Regular',
+    medium: 'Inter_500Medium',
+    semiBold: 'Inter_600SemiBold',
+    bold: 'Inter_700Bold',
+} as const;
+
 export const getCardSurfaceStyle = (colors: ThemeColors, isDark: boolean) => ({
     backgroundColor: colors.surface,
     borderWidth: 1,

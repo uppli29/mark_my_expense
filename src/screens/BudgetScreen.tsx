@@ -11,8 +11,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
-import { getCardSurfaceStyle } from '../constants/theme';
+import { getCardSurfaceStyle, FONTS } from '../constants/theme';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { ListSkeleton } from '../components/SkeletonLoader';
 import { Budget, BudgetCategory } from '../types';
 import { budgetRepository } from '../database/repositories/budgetRepository';
 import { formatCurrency } from '../utils/dateUtils';
@@ -133,8 +134,9 @@ export const BudgetScreen: React.FC = () => {
 
     if (loading) {
         return (
-            <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
-                <ActivityIndicator size="large" color={colors.primary} />
+            <View style={[styles.container, { backgroundColor: colors.background }]}>
+                <ScreenHeader title="Budgets" />
+                <ListSkeleton count={4} />
             </View>
         );
     }
@@ -296,14 +298,14 @@ const styles = StyleSheet.create({
     },
     summaryLabel: {
         fontSize: 11,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
         textTransform: 'uppercase',
         letterSpacing: 0.4,
         marginBottom: 4,
     },
     summaryValue: {
         fontSize: 15,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
         fontVariant: ['tabular-nums'],
     },
     summaryDivider: {

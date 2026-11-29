@@ -2,6 +2,7 @@ import React, { ReactNode } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
+import { FONTS } from '../constants/theme';
 
 interface ScreenHeaderProps {
     title: string;
@@ -58,13 +59,13 @@ const styles = StyleSheet.create({
     },
     title: {
         fontSize: 26,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
         letterSpacing: -0.4,
     },
     subtitle: {
         fontSize: 13,
         marginTop: 2,
-        fontWeight: '500',
+        fontFamily: FONTS.medium,
     },
     right: {
         flexDirection: 'row',

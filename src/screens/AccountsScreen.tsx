@@ -20,7 +20,8 @@ import { useTheme } from '../context/ThemeContext';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { AccountExpensesModal } from '../components/AccountExpensesModal';
 import { AddExpenseModal } from '../components/AddExpenseModal';
-import { getCardSurfaceStyle } from '../constants/theme';
+import { getCardSurfaceStyle, FONTS } from '../constants/theme';
+import { ListSkeleton } from '../components/SkeletonLoader';
 import { accountRepository } from '../database/repositories/accountRepository';
 import { expenseRepository } from '../database/repositories/expenseRepository';
 import { Account, AccountSummary, ExpenseWithAccount } from '../types';
@@ -310,8 +311,9 @@ export const AccountsScreen: React.FC = () => {
 
     if (loading) {
         return (
-            <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
-                <ActivityIndicator size="large" color={colors.primary} />
+            <View style={[styles.container, { backgroundColor: colors.background }]}>
+                <ScreenHeader title="Accounts" />
+                <ListSkeleton count={4} />
             </View>
         );
     }
@@ -593,16 +595,17 @@ const styles = StyleSheet.create({
     },
     accountName: {
         fontSize: 16,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
         marginBottom: 2,
     },
     accountType: {
         fontSize: 12,
+        fontFamily: FONTS.regular,
         marginBottom: 4,
     },
     accountSpend: {
         fontSize: 15,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
         fontVariant: ['tabular-nums'],
     },
     accountActions: {

@@ -12,7 +12,9 @@ import {
     Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
+import { FONTS } from '../constants/theme';
 import { CATEGORIES } from '../constants/categories';
 import { Budget, BudgetCategory } from '../types';
 
@@ -38,6 +40,7 @@ export const AddBudgetModal: React.FC<Props> = ({
     existingLimits,
 }) => {
     const { colors } = useTheme();
+    const insets = useSafeAreaInsets();
     const [title, setTitle] = useState('');
     const [type, setType] = useState<'monthly' | 'yearly' | 'one_time'>('monthly');
     const [categoryLimits, setCategoryLimits] = useState<Record<string, string>>({});
@@ -107,9 +110,17 @@ export const AddBudgetModal: React.FC<Props> = ({
                 style={styles.modalOverlay}
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             >
-                <View style={[styles.modalContent, { backgroundColor: colors.surface }]}>
+                <View
+                    style={[
+                        styles.modalContent,
+                        {
+                            backgroundColor: colors.background,
+                            paddingBottom: Math.max(insets.bottom, 12),
+                        },
+                    ]}
+                >
                     {/* Header */}
-                    <View style={styles.modalHeader}>
+                    <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
                         <TouchableOpacity onPress={onClose}>
                             <Ionicons name="close" size={24} color={colors.text} />
                         </TouchableOpacity>
@@ -270,6 +281,7 @@ export const AddBudgetModal: React.FC<Props> = ({
 const styles = StyleSheet.create({
     modalOverlay: {
         flex: 1,
+        backgroundColor: 'rgba(0, 0, 0, 0.5)',
         justifyContent: 'flex-end',
     },
     modalContent: {
@@ -283,28 +295,31 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        marginBottom: 20,
+        paddingBottom: 14,
+        borderBottomWidth: 1,
+        marginBottom: 16,
     },
     modalTitle: {
         fontSize: 18,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
     },
     saveText: {
         fontSize: 16,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
     },
     formScroll: {
         flex: 1,
     },
     label: {
-        fontSize: 13,
-        fontWeight: '600',
+        fontSize: 12,
+        fontFamily: FONTS.semiBold,
         marginBottom: 8,
         textTransform: 'uppercase',
         letterSpacing: 0.5,
     },
     hint: {
         fontSize: 12,
+        fontFamily: FONTS.regular,
         marginBottom: 12,
         marginTop: -4,
     },
@@ -313,6 +328,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         paddingVertical: 14,
         fontSize: 16,
+        fontFamily: FONTS.regular,
         borderWidth: 1,
         marginBottom: 20,
     },
@@ -336,7 +352,7 @@ const styles = StyleSheet.create({
     },
     typeText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
     },
     infoBox: {
         flexDirection: 'row',
@@ -349,6 +365,7 @@ const styles = StyleSheet.create({
     },
     infoText: {
         fontSize: 12,
+        fontFamily: FONTS.regular,
         lineHeight: 18,
         flex: 1,
     },
@@ -375,7 +392,7 @@ const styles = StyleSheet.create({
     },
     categoryName: {
         fontSize: 14,
-        fontWeight: '500',
+        fontFamily: FONTS.medium,
         flex: 1,
     },
     limitInput: {
@@ -384,7 +401,8 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12,
         paddingVertical: 10,
         fontSize: 15,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
+        fontVariant: ['tabular-nums'],
         textAlign: 'right',
         borderWidth: 1,
     },
@@ -400,6 +418,6 @@ const styles = StyleSheet.create({
     },
     deleteText: {
         fontSize: 15,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
     },
 });

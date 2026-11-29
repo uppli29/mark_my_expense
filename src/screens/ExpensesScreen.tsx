@@ -5,13 +5,15 @@ import {
     StyleSheet,
     SectionList,
     ScrollView,
-    ActivityIndicator,
     Alert,
     TouchableOpacity,
     TextInput,
     Modal,
     FlatList,
     SafeAreaView,
+    LayoutAnimation,
+    Platform,
+    UIManager,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
@@ -37,6 +39,13 @@ import {
 } from '../utils/dateUtils';
 import { learnMerchantRule } from '../services/categorizerService';
 import { CATEGORIES, getCategoryById } from '../constants/categories';
+import { FONTS } from '../constants/theme';
+import { ListSkeleton } from '../components/SkeletonLoader';
+import { triggerHaptic } from '../utils/haptics';
+
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+    UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
 type ActiveTab = 'transactions' | 'analytics';
 
@@ -172,7 +181,9 @@ export const ExpensesScreen: React.FC = () => {
 
     const handleSwipeDelete = useCallback(async (id: number) => {
         try {
+            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
             await expenseRepository.delete(id);
+            triggerHaptic(15);
             loadData();
         } catch (error) {
             console.error('Failed to delete expense:', error);
@@ -311,8 +322,9 @@ export const ExpensesScreen: React.FC = () => {
 
     if (loading) {
         return (
-            <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
-                <ActivityIndicator size="large" color={colors.primary} />
+            <View style={[styles.container, { backgroundColor: colors.background }]}>
+                <ScreenHeader title="Expenses" />
+                <ListSkeleton count={6} />
             </View>
         );
     }
@@ -781,7 +793,7 @@ const styles = StyleSheet.create({
     },
     totalPillText: {
         fontSize: 14,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
         fontVariant: ['tabular-nums'],
     },
     controlsContainer: {
@@ -811,7 +823,7 @@ const styles = StyleSheet.create({
     },
     segmentText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
     },
     searchContainer: {
         flexDirection: 'row',
@@ -859,14 +871,14 @@ const styles = StyleSheet.create({
         paddingBottom: 6,
     },
     sectionHeaderTitle: {
-        fontSize: 13,
-        fontWeight: '700',
+        fontSize: 12,
+        fontFamily: FONTS.bold,
         textTransform: 'uppercase',
         letterSpacing: 0.5,
     },
     sectionHeaderTotal: {
-        fontSize: 13,
-        fontWeight: '600',
+        fontSize: 12,
+        fontFamily: FONTS.semiBold,
         fontVariant: ['tabular-nums'],
     },
     listContent: {

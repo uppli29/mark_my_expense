@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, Dimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
-import { getCardSurfaceStyle } from '../constants/theme';
+import { FONTS, getCardSurfaceStyle } from '../constants/theme';
 import { CategorySummary } from '../types';
 import { getCategoryById, getCategoryColor } from '../constants/categories';
 import { formatCurrency } from '../utils/dateUtils';
@@ -159,11 +159,12 @@ const styles = StyleSheet.create({
     },
     title: {
         fontSize: 16,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
     },
     total: {
         fontSize: 18,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
+        fontVariant: ['tabular-nums'],
     },
     emptyContainer: {
         height: 150,
@@ -172,6 +173,7 @@ const styles = StyleSheet.create({
     },
     emptyText: {
         fontSize: 14,
+        fontFamily: FONTS.regular,
     },
     chartWrapper: {
         width: '100%',
@@ -192,7 +194,7 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     categoryLabel: {
-        fontWeight: '500',
+        fontFamily: FONTS.medium,
         marginBottom: 3,
     },
     barWrapper: {
@@ -205,6 +207,7 @@ const styles = StyleSheet.create({
     },
     amountLabel: {
         marginLeft: 8,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
+        fontVariant: ['tabular-nums'],
     },
 });

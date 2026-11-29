@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
-import { getCardSurfaceStyle } from '../constants/theme';
+import { FONTS, getCardSurfaceStyle } from '../constants/theme';
 import { Budget } from '../types';
 import { budgetRepository } from '../database/repositories/budgetRepository';
 import { formatCurrency } from '../utils/dateUtils';
@@ -144,7 +144,7 @@ const styles = StyleSheet.create({
     },
     title: {
         fontSize: 16,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
         marginBottom: 4,
     },
     badgesRow: {
@@ -160,7 +160,7 @@ const styles = StyleSheet.create({
     },
     badgeText: {
         fontSize: 11,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
         textTransform: 'uppercase',
         letterSpacing: 0.3,
     },
@@ -169,12 +169,12 @@ const styles = StyleSheet.create({
     },
     remainingText: {
         fontSize: 15,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
         fontVariant: ['tabular-nums'],
     },
     remainingSub: {
         fontSize: 11,
-        fontWeight: '500',
+        fontFamily: FONTS.medium,
     },
     progressSection: {
         gap: 8,
@@ -194,12 +194,12 @@ const styles = StyleSheet.create({
     },
     spentText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
         fontVariant: ['tabular-nums'],
     },
     limitText: {
         fontSize: 13,
-        fontWeight: '500',
+        fontFamily: FONTS.medium,
         fontVariant: ['tabular-nums'],
     },
 });

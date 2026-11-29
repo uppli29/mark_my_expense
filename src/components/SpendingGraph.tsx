@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Dimensions } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
 import { useTheme } from '../context/ThemeContext';
-import { getCardSurfaceStyle } from '../constants/theme';
+import { FONTS, getCardSurfaceStyle } from '../constants/theme';
 import { formatCurrency } from '../utils/dateUtils';
+import { triggerHaptic } from '../utils/haptics';
 
 interface TrendData {
     month: string;
@@ -19,6 +20,7 @@ export const SpendingGraph: React.FC<SpendingGraphProps> = ({ data, title }) => 
     const { colors, isDark } = useTheme();
     const cardSurface = getCardSurfaceStyle(colors, isDark);
     const screenWidth = Dimensions.get('window').width;
+    const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
     if (!data || data.length === 0) {
         return (
@@ -33,106 +35,86 @@ export const SpendingGraph: React.FC<SpendingGraphProps> = ({ data, title }) => 
         );
     }
 
-    // Format labels to be shorter (e.g., "2023-12" -> "Dec")
-    const labels = data.map(item => {
-        const date = new Date(item.month + '-01'); // Append day to make valid date
+    const labels = data.map((item) => {
+        const date = new Date(item.month + '-01');
         return date.toLocaleString('default', { month: 'short' });
     });
 
-    const values = data.map(item => item.total);
-
-    // Calculate total
+    const values = data.map((item) => item.total);
     const totalAmount = data.reduce((sum, item) => sum + item.total, 0);
+
+    const activePoint =
+        selectedIndex !== null && data[selectedIndex] ? data[selectedIndex] : null;
+    const activeLabel = activePoint
+        ? new Date(activePoint.month + '-01').toLocaleString('default', {
+              month: 'short',
+              year: 'numeric',
+          })
+        : null;
 
     return (
         <View style={[styles.container, cardSurface]}>
             <View style={styles.headerRow}>
-                <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
+                <View>
+                    <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
+                    <Text style={[styles.hintText, { color: colors.textMuted }]}>
+                        {activePoint ? `${activeLabel}` : 'Tap a point to inspect'}
+                    </Text>
+                </View>
                 <Text style={[styles.totalAmount, { color: colors.primary }]}>
-                    {formatCurrency(totalAmount)}
+                    {formatCurrency(activePoint ? activePoint.total : totalAmount)}
                 </Text>
             </View>
             <View style={styles.chartContainer}>
                 <LineChart
                     data={{
-                        labels: labels,
-                        datasets: [
-                            {
-                                data: values,
-                            },
-                        ],
+                        labels,
+                        datasets: [{ data: values }],
                     }}
-                    width={screenWidth - 80} // Further reduced width for Y-axis label space
-                    height={200}
+                    width={screenWidth - 68}
+                    height={195}
                     yAxisLabel=""
                     yAxisSuffix=""
                     yAxisInterval={1}
+                    onDataPointClick={({ index }) => {
+                        triggerHaptic(10);
+                        setSelectedIndex((prev) => (prev === index ? null : index));
+                    }}
                     chartConfig={{
                         backgroundColor: colors.surface,
                         backgroundGradientFrom: colors.surface,
                         backgroundGradientTo: colors.surface,
                         decimalPlaces: 0,
-                        color: (opacity = 1) => colors.primary,
-                        labelColor: (opacity = 1) => colors.textSecondary,
+                        color: () => colors.primary,
+                        labelColor: () => colors.textSecondary,
                         style: {
                             borderRadius: 16,
                         },
                         propsForDots: {
-                            r: "5",
-                            strokeWidth: "2",
+                            r: '5',
+                            strokeWidth: '2',
                             stroke: colors.surface,
                         },
                         propsForBackgroundLines: {
-                            strokeDasharray: '', // solid lines
-                            stroke: colors.border + '40', // lighter border
-                        }
+                            strokeDasharray: '',
+                            stroke: colors.border + '60',
+                        },
                     }}
                     bezier
                     style={{
-                        marginVertical: 8,
+                        marginVertical: 4,
                         borderRadius: 16,
                     }}
                     segments={4}
                     formatYLabel={(yValue: string) => {
-                        // Clean, rounded currency formatting for Y-axis
-                        const num = parseInt(yValue);
-                        if (num >= 100000) {
-                            // 100K+: show as whole K (e.g., 150K)
-                            return Math.round(num / 1000) + 'K';
-                        } else if (num >= 10000) {
-                            // 10K-99K: show as whole K (e.g., 67K)
+                        const num = parseInt(yValue, 10);
+                        if (num >= 10000) {
                             return Math.round(num / 1000) + 'K';
                         } else if (num >= 1000) {
-                            // 1K-9.9K: show with one decimal if needed (e.g., 5.5K or 5K)
                             const k = num / 1000;
                             return k % 1 === 0 ? k + 'K' : k.toFixed(1) + 'K';
                         }
                         return num.toString();
-                    }}
-                    renderDotContent={({ x, y, index }: { x: number; y: number; index: number }) => {
-                        const value = values[index];
-                        // Format the label (e.g., 1.5k, 2k)
-                        let label = '';
-                        if (value >= 1000) {
-                            label = (value / 1000).toFixed(1) + 'k';
-                        } else {
-                            label = value.toString();
-                        }
-                        return (
-                            <Text
-                                key={index}
-                                style={{
-                                    position: 'absolute',
-                                    top: y - 20, // Position above the dot
-                                    left: x - 15, // Center the text
-                                    fontSize: 10,
-                                    fontWeight: '600',
-                                    color: colors.text,
-                                }}
-                            >
-                                {label}
-                            </Text>
-                        );
                     }}
                 />
             </View>
@@ -145,31 +127,32 @@ const styles = StyleSheet.create({
         borderRadius: 16,
         padding: 16,
         marginBottom: 16,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 8,
-        elevation: 2,
-        overflow: 'hidden', // Prevent chart overflow
+        overflow: 'hidden',
     },
     headerRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        marginBottom: 16,
+        marginBottom: 12,
     },
     title: {
-        fontSize: 18,
-        fontWeight: '600',
+        fontSize: 17,
+        fontFamily: FONTS.semiBold,
+    },
+    hintText: {
+        fontSize: 11,
+        fontFamily: FONTS.medium,
+        marginTop: 2,
     },
     totalAmount: {
         fontSize: 20,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
+        fontVariant: ['tabular-nums'],
     },
     chartContainer: {
         alignItems: 'center',
-        marginHorizontal: -8, // Slight negative margin to center the chart
-        marginTop: 12, // Add space between header and chart
+        marginHorizontal: -8,
+        marginTop: 6,
     },
     emptyContainer: {
         height: 180,
@@ -178,5 +161,6 @@ const styles = StyleSheet.create({
     },
     emptyText: {
         fontSize: 14,
+        fontFamily: FONTS.regular,
     },
 });

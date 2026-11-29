@@ -18,10 +18,12 @@ import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
+import { FONTS } from '../constants/theme';
 import { CATEGORIES, getCategoryById } from '../constants/categories';
 import { Account, ExpenseWithAccount } from '../types';
 import { formatDate, isToday, isYesterday } from '../utils/dateUtils';
 import { getBankIcon } from '../utils/bankIcons';
+import { triggerHaptic } from '../utils/haptics';
 
 interface AddExpenseModalProps {
     visible: boolean;
@@ -125,6 +127,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                 date,
                 description: description.trim(),
             });
+            triggerHaptic(15);
             onClose();
         } catch (error) {
             Alert.alert('Error', expense ? 'Failed to update expense' : 'Failed to add expense');
@@ -575,7 +578,7 @@ const styles = StyleSheet.create({
     },
     headerTitle: {
         fontSize: 18,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
     },
     headerRight: {
         width: 40,
@@ -601,7 +604,7 @@ const styles = StyleSheet.create({
     },
     amountInput: {
         fontSize: 52,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
         minWidth: 100,
         textAlign: 'center',
         fontVariant: ['tabular-nums'],
@@ -611,7 +614,7 @@ const styles = StyleSheet.create({
     },
     label: {
         fontSize: 12,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
         marginBottom: 10,
         textTransform: 'uppercase',
         letterSpacing: 0.6,
@@ -632,7 +635,7 @@ const styles = StyleSheet.create({
     },
     chipText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
     },
     accountIcon: {
         width: 18,
@@ -690,7 +693,7 @@ const styles = StyleSheet.create({
     submitButtonText: {
         color: '#FFFFFF',
         fontSize: 16,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
     },
     catModalOverlay: {
         flex: 1,

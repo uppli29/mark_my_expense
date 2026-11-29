@@ -24,7 +24,9 @@ import { AddExpenseModal } from '../components/AddExpenseModal';
 import { AccountExpensesModal } from '../components/AccountExpensesModal';
 import { getBankIcon } from '../utils/bankIcons';
 import { getCategoryById } from '../constants/categories';
-import { getCardSurfaceStyle } from '../constants/theme';
+import { FONTS, getCardSurfaceStyle } from '../constants/theme';
+import { DashboardSkeleton } from '../components/SkeletonLoader';
+import { triggerHaptic } from '../utils/haptics';
 import { expenseRepository } from '../database/repositories/expenseRepository';
 import { accountRepository } from '../database/repositories/accountRepository';
 import { Account, ExpenseWithAccount, CategorySummary, AccountSummary } from '../types';
@@ -154,6 +156,7 @@ export const DashboardScreen: React.FC = () => {
             data.date,
             data.description
         );
+        triggerHaptic(15);
         if (selectedAccountForExpenses) {
             await loadAccountExpenses(selectedAccountForExpenses);
         }
@@ -281,10 +284,16 @@ export const DashboardScreen: React.FC = () => {
 
     const cardSurface = getCardSurfaceStyle(colors, isDark);
 
+    const dailyAverage = useMemo(() => {
+        const dayOfMonth = Math.max(new Date().getDate(), 1);
+        return monthlyTotal / dayOfMonth;
+    }, [monthlyTotal]);
+
     if (loading) {
         return (
-            <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
-                <ActivityIndicator size="large" color={colors.primary} />
+            <View style={[styles.container, { backgroundColor: colors.background }]}>
+                <ScreenHeader title="Dashboard" subtitle={currentMonthLabel} />
+                <DashboardSkeleton />
             </View>
         );
     }
@@ -354,6 +363,15 @@ export const DashboardScreen: React.FC = () => {
                         <Text style={[styles.heroAmount, { color: colors.text }]}>
                             {formatCurrency(monthlyTotal)}
                         </Text>
+
+                        <View style={styles.heroMetaRow}>
+                            <View style={[styles.dailyAvgBadge, { backgroundColor: colors.surfaceVariant }]}>
+                                <Ionicons name="today-outline" size={14} color={colors.textSecondary} />
+                                <Text style={[styles.dailyAvgText, { color: colors.textSecondary }]}>
+                                    {formatCurrency(dailyAverage)}/day avg
+                                </Text>
+                            </View>
+                        </View>
 
                         {lastMonthSamePeriodTotal > 0 && (() => {
                             const diff = monthlyTotal - lastMonthSamePeriodTotal;
@@ -620,8 +638,8 @@ const styles = StyleSheet.create({
         marginBottom: 8,
     },
     heroLabel: {
-        fontSize: 13,
-        fontWeight: '600',
+        fontSize: 12,
+        fontFamily: FONTS.semiBold,
         textTransform: 'uppercase',
         letterSpacing: 0.5,
     },
@@ -632,12 +650,30 @@ const styles = StyleSheet.create({
     },
     breakdownLinkText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
     },
     heroAmount: {
         fontSize: 36,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
         letterSpacing: -0.5,
+        fontVariant: ['tabular-nums'],
+    },
+    heroMetaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginTop: 8,
+    },
+    dailyAvgBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 8,
+        gap: 5,
+    },
+    dailyAvgText: {
+        fontSize: 12,
+        fontFamily: FONTS.semiBold,
         fontVariant: ['tabular-nums'],
     },
     comparisonBadge: {
@@ -647,12 +683,12 @@ const styles = StyleSheet.create({
         paddingHorizontal: 10,
         paddingVertical: 6,
         borderRadius: 10,
-        marginTop: 12,
+        marginTop: 10,
         gap: 6,
     },
     comparisonText: {
         fontSize: 12,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
         flexShrink: 1,
     },
     categorySummarySection: {
@@ -703,11 +739,11 @@ const styles = StyleSheet.create({
     },
     sectionTitle: {
         fontSize: 18,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
     },
     seeAllText: {
         fontSize: 14,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
     },
     accountsCarousel: {
         paddingHorizontal: 16,
@@ -733,17 +769,18 @@ const styles = StyleSheet.create({
     },
     accountSpendName: {
         fontSize: 15,
-        fontWeight: '600',
+        fontFamily: FONTS.semiBold,
         marginBottom: 4,
         textAlign: 'center',
     },
     accountSpendLabel: {
         fontSize: 12,
+        fontFamily: FONTS.regular,
         marginTop: 6,
     },
     accountSpendAmount: {
         fontSize: 26,
-        fontWeight: '700',
+        fontFamily: FONTS.bold,
         fontVariant: ['tabular-nums'],
     },
     dotContainer: {
