@@ -28,6 +28,7 @@ import {
 } from '../services/smsListenerService';
 import { clearAllData } from '../database/database';
 import { appLockService } from '../services/appLockService';
+import appConfig from '../../app.json';
 
 export const SettingsScreen: React.FC = () => {
     const { colors, isDark, themeMode, setThemeMode } = useTheme();
@@ -539,7 +540,9 @@ export const SettingsScreen: React.FC = () => {
                         <View style={[styles.divider, { backgroundColor: colors.border }]} />
                         <View style={styles.infoRow}>
                             <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Mark My Expense</Text>
-                            <Text style={[styles.infoValue, { color: colors.text }]}>v2.0.0</Text>
+                            <Text style={[styles.infoValue, { color: colors.text }]}>
+                                v{appConfig.expo.version}
+                            </Text>
                         </View>
                     </View>
                 </View>

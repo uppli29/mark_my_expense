@@ -1,430 +1,167 @@
 # Mark My Expense - Architecture Guide
 
-This document provides a comprehensive overview of the application's architecture, database schema, component structure, and data flow.
-
-## Table of Contents
-
-1. [Application Overview](#application-overview)
-2. [Database Schema](#database-schema)
-3. [Component Architecture](#component-architecture)
-4. [Screen Workflows](#screen-workflows)
-5. [Data Flow](#data-flow)
-6. [Services](#services)
+This document provides an overview of the application's architecture, database schema, component structure, and data flow.
 
 ---
 
-## Application Overview
+## 1. Application Overview
 
-Mark My Expense is a React Native application built with Expo that follows a layered architecture:
+Mark My Expense is an offline-first React Native (Expo SDK 54) application following a layered architecture:
 
 ```mermaid
 graph TD
     subgraph UI Layer
-        A[Screens] --> B[Components]
+        A[Screens] --> B[Components & Modals]
         B --> C[ThemeContext]
     end
-    
+
     subgraph Business Layer
         D[Repositories] --> E[Services]
     end
-    
-    subgraph Data Layer
+
+    subgraph Data & Cloud Layer
         F[(SQLite Database)]
+        G[(Cloud Firestore - Optional Backup)]
     end
-    
+
     A --> D
     D --> F
     E --> D
+    E --> G
 ```
-
-### Architecture Layers
 
 | Layer | Purpose | Location |
 |-------|---------|----------|
-| **UI Layer** | React components, screens, navigation | `src/screens/`, `src/components/` |
-| **Business Layer** | Data repositories, notification services | `src/database/repositories/`, `src/services/` |
-| **Data Layer** | SQLite database operations | `src/database/` |
+| **UI Layer** | Screens, modals, charts, skeletons, navigation | `src/screens/`, `src/components/`, `src/navigation/` |
+| **Business Layer** | Repositories, SMS parser, categorizer, app lock, notifications, cloud backup | `src/database/repositories/`, `src/services/` |
+| **Data Layer** | SQLite schema, initialization, migrations, `clearAllData` | `src/database/` |
 
 ---
 
-## Database Schema
+## 2. Database Schema
 
-The application uses SQLite with two main tables:
-
-### Entity Relationship Diagram
+SQLite (`expense_tracker.db`) is initialized in `src/database/database.ts` with schemas in `src/database/schema.ts`. Foreign keys are enabled (`PRAGMA foreign_keys = ON`).
 
 ```mermaid
 erDiagram
     ACCOUNTS ||--o{ EXPENSES : "has many"
-    
+    BUDGETS ||--o{ BUDGET_CATEGORIES : "has many"
+
     ACCOUNTS {
-        INTEGER id PK "Auto-increment"
-        TEXT name "Account name"
+        INTEGER id PK
+        TEXT name
         TEXT type "bank | card"
-        TEXT icon "Optional icon path"
-        DATETIME created_at "Auto timestamp"
+        TEXT icon "Optional icon key"
+        DATETIME created_at
     }
-    
+
     EXPENSES {
-        INTEGER id PK "Auto-increment"
-        INTEGER account_id FK "References accounts.id"
-        REAL amount "Expense amount"
-        TEXT category "Category ID"
-        TEXT description "Optional notes"
-        DATE date "Expense date"
-        DATETIME created_at "Auto timestamp"
+        INTEGER id PK
+        INTEGER account_id FK
+        REAL amount
+        TEXT category
+        TEXT description
+        DATE date
+        DATETIME created_at
+    }
+
+    BUDGETS {
+        INTEGER id PK
+        TEXT title
+        TEXT type "monthly | yearly | one_time"
+        TEXT reference_month "YYYY-MM for one_time"
+        DATETIME created_at
+    }
+
+    BUDGET_CATEGORIES {
+        INTEGER id PK
+        INTEGER budget_id FK
+        TEXT category
+        REAL budget_limit
+    }
+
+    PROCESSED_SMS_HASHES {
+        INTEGER id PK
+        TEXT hash UK
+        TEXT processed_at
+    }
+
+    MERCHANT_RULES {
+        TEXT merchant_key PK
+        TEXT category
+        TEXT updated_at
     }
 ```
 
-### Table: `accounts`
-
-| Column | Type | Constraints | Description |
-|--------|------|-------------|-------------|
-| `id` | INTEGER | PRIMARY KEY, AUTO_INCREMENT | Unique identifier |
-| `name` | TEXT | NOT NULL | Account display name |
-| `type` | TEXT | CHECK('bank', 'card') | Account type |
-| `icon` | TEXT | DEFAULT NULL | Custom icon path |
-| `created_at` | DATETIME | DEFAULT CURRENT_TIMESTAMP | Creation timestamp |
-
-### Table: `expenses`
-
-| Column | Type | Constraints | Description |
-|--------|------|-------------|-------------|
-| `id` | INTEGER | PRIMARY KEY, AUTO_INCREMENT | Unique identifier |
-| `account_id` | INTEGER | NOT NULL, FOREIGN KEY | Reference to accounts |
-| `amount` | REAL | NOT NULL | Expense amount |
-| `category` | TEXT | NOT NULL | Category identifier |
-| `description` | TEXT | - | Optional description |
-| `date` | DATE | NOT NULL | Date of expense |
-| `created_at` | DATETIME | DEFAULT CURRENT_TIMESTAMP | Creation timestamp |
-
 ### Indexes
-
 ```sql
-CREATE INDEX idx_expenses_date ON expenses(date);
-CREATE INDEX idx_expenses_account ON expenses(account_id);
-CREATE INDEX idx_expenses_category ON expenses(category);
+CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);
+CREATE INDEX IF NOT EXISTS idx_expenses_account ON expenses(account_id);
+CREATE INDEX IF NOT EXISTS idx_expenses_category ON expenses(category);
+CREATE INDEX IF NOT EXISTS idx_sms_hash ON processed_sms_hashes(hash);
 ```
 
 ---
 
-## Component Architecture
+## 3. Navigation & Component Architecture
 
-### Component Hierarchy
+`App.tsx` wraps the app in `SafeAreaProvider` and `ThemeProvider`, loads `Inter` fonts, initializes SQLite + services, handles `markmyexpense://` deep links, and renders `AppLockOverlay` when locked.
 
 ```mermaid
 graph TD
-    App[App.tsx] --> ThemeProvider
+    App[App.tsx] --> SafeAreaProvider
+    SafeAreaProvider --> ThemeProvider
     ThemeProvider --> AppContent
     AppContent --> NavigationContainer
-    NavigationContainer --> AppNavigator
-    
+    AppContent --> AppLockOverlay
+
+    NavigationContainer --> AppNavigator[AppNavigator - 5 Tabs]
     AppNavigator --> Dashboard[DashboardScreen]
     AppNavigator --> Expenses[ExpensesScreen]
+    AppNavigator --> Budget[BudgetScreen]
     AppNavigator --> Accounts[AccountsScreen]
     AppNavigator --> Settings[SettingsScreen]
-    
-    Dashboard --> ExpensePieChart[ExpensePieChart<br/>Horizontal Bar Chart]
-    Dashboard --> ExpenseListItem
-    Dashboard --> AddExpenseModal
-    
-    Expenses --> DateRangePicker
-    Expenses --> AccountPicker
-    Expenses --> CategoryFilter
-    Expenses --> SpendingGraph
-    Expenses --> ExpensePieChart
-    Expenses --> ExpenseListItem
-    
-    Accounts --> AccountCard
-    Accounts --> AddAccountModal
-    Accounts --> EditAccountModal
-    
-    Settings --> NotificationToggles
-    Settings --> EraseDataModal
 ```
 
-### Component Details
+### Key Components
 
 | Component | Location | Purpose |
 |-----------|----------|---------|
-| `ExpensePieChart` | `components/ExpensePieChart.tsx` | Horizontal bar chart showing category breakdown |
-| `SpendingGraph` | `components/SpendingGraph.tsx` | Line chart for 6-month spending trends |
-| `CategoryFilter` | `components/CategoryFilter.tsx` | Dropdown picker for category filtering |
-| `CategoryPicker` | `components/CategoryPicker.tsx` | Category selection in expense forms |
-| `AccountPicker` | `components/AccountPicker.tsx` | Account selection dropdown |
-| `DateRangePicker` | `components/DateRangePicker.tsx` | Date range selection with presets |
-| `AddExpenseModal` | `components/AddExpenseModal.tsx` | Form for adding/editing expenses |
-| `ExpenseListItem` | `components/ExpenseListItem.tsx` | Individual expense row display |
-| `ThemeToggle` | `components/ThemeToggle.tsx` | Dark/Light mode toggle button |
-| `AccountCard` | `components/AccountCard.tsx` | Account display card |
+| `ScreenHeader` | `src/components/ScreenHeader.tsx` | Safe-area-aware screen header with optional subtitle & right action |
+| `AddExpenseModal` | `src/components/AddExpenseModal.tsx` | Add/edit expense modal with wrapped category/account chips, searchable 3-col category grid, and quick date chips |
+| `ExpenseListItem` | `src/components/ExpenseListItem.tsx` | Swipe-to-delete and multi-select expense row |
+| `ExpensePieChart` | `src/components/ExpensePieChart.tsx` | Horizontal bar breakdown by category |
+| `SpendingGraph` | `src/components/SpendingGraph.tsx` | Interactive 6-month trend line chart (tap dot to inspect) |
+| `DateRangePicker` | `src/components/DateRangePicker.tsx` | Date range selector with presets (`This Month`, `Last Month`, `7 Days`, `Last 3 Months`, `All Time`) |
+| `BudgetCard` | `src/components/BudgetCard.tsx` | Budget progress card with remaining/over indicator |
+| `BudgetDetailModal` | `src/components/BudgetDetailModal.tsx` | Per-category budget breakdown modal |
+| `AddBudgetModal` | `src/components/AddBudgetModal.tsx` | Create/edit budget and category limits |
+| `AccountExpensesModal` | `src/components/AccountExpensesModal.tsx` | Per-account monthly expense drill-down |
+| `CloudBackupSection` | `src/components/CloudBackupSection.tsx` | Google Sign-In, manual Firestore backup/restore & JSON export |
+| `CsvDataSection` | `src/components/CsvDataSection.tsx` | CSV export, import, and sample template download |
+| `AppLockOverlay` | `src/components/AppLockOverlay.tsx` | Fullscreen lock overlay using `appLockService` |
+| `SkeletonLoader` | `src/components/SkeletonLoader.tsx` | `DashboardSkeleton` and `ListSkeleton` loading placeholders |
 
 ---
 
-## Screen Workflows
+## 4. Screen Workflows
 
-### Dashboard Screen Flow
-
-```mermaid
-flowchart TD
-    A[Open Dashboard] --> B[Load Data]
-    B --> C{Data Loaded?}
-    C -->|Yes| D[Display Charts]
-    C -->|No| E[Show Loading]
-    E --> B
-    
-    D --> F[Weekly Chart]
-    D --> G[Monthly Chart]
-    D --> H[Recent Expenses]
-    
-    I[Tap FAB Button] --> J[Open Add Modal]
-    J --> K[Fill Form]
-    K --> L[Submit]
-    L --> M[Save to DB]
-    M --> B
-    
-    N[Tap Expense] --> O[Open Edit Modal]
-    O --> P[Edit/Delete]
-    P --> M
-```
-
-### Expenses Screen Flow
-
-```mermaid
-flowchart TD
-    A[Open Expenses] --> B[Load Default Data<br/>Last 7 Days]
-    
-    B --> C[Display Filters]
-    C --> D[Date Range Picker]
-    C --> E[Account Picker]
-    C --> F[Apply Button]
-    
-    F --> G[Fetch Filtered Data]
-    G --> H[Update Charts]
-    G --> I[Update Expense List]
-    
-    H --> J[Spending Graph]
-    H --> K[Category Bar Chart]
-    
-    I --> L[Category Filter Dropdown]
-    L --> M[Filter Locally]
-    M --> N[Display Filtered List]
-    
-    O[Tap Expense] --> P[Open Edit Modal]
-    P --> Q[Edit/Delete]
-    Q --> G
-```
-
-### Settings Screen Flow
-
-```mermaid
-flowchart TD
-    A[Open Settings] --> B[Load Notification Status]
-    
-    B --> C[Display Settings]
-    C --> D[Notification Toggles]
-    C --> E[Test Buttons]
-    C --> F[Danger Zone]
-    
-    D --> G{Toggle Daily?}
-    G -->|On| H[Schedule Daily 9PM]
-    G -->|Off| I[Cancel Daily]
-    
-    D --> J{Toggle Weekly?}
-    J -->|On| K[Schedule Sunday 9PM]
-    J -->|Off| L[Cancel Weekly]
-    
-    F --> M[Tap Erase]
-    M --> N[Show Confirmation Modal]
-    N --> O{Type DELETE?}
-    O -->|Yes| P[Clear All Data]
-    O -->|No| Q[Stay Disabled]
-```
+* **DashboardScreen**: Displays the Hero Monthly Spend card (total, daily average, month-over-month comparison, stacked category bar), Accounts monthly carousel, Recent Expenses, header **Sync SMS** pill (Android), and floating `+` button.
+* **ExpensesScreen**: Defaults to **This Month**. Features a **`Transactions` | `Analytics`** segmented toggle, search input, reactive filter chips (Date, Account, Category, Clear), date-grouped `SectionList` with daily subtotals, swipe-to-delete with `LayoutAnimation`, multi-select bulk delete, and floating `+` button.
+* **BudgetScreen**: Shows an overall **Budgeted / Spent / Left** summary card, list of `BudgetCard`s, and `BudgetDetailModal` / `AddBudgetModal`.
+* **AccountsScreen**: Lists accounts with monthly spend & transaction counts, unified Add/Edit/Merge modal, and `AccountExpensesModal` drill-down.
+* **SettingsScreen**: Grouped into **Appearance** (`System` / `Light` / `Dark`), **Security** (App Lock), **Cloud Backup**, **CSV Data**, **Notifications**, **SMS Sync** (Android), **Danger Zone** (Erase All Data), and **About & Privacy**.
 
 ---
 
-## Data Flow
+## 5. Services
 
-### Expense Creation Flow
-
-```mermaid
-sequenceDiagram
-    participant U as User
-    participant S as Screen
-    participant M as Modal
-    participant R as Repository
-    participant DB as SQLite
-    
-    U->>S: Tap Add Button
-    S->>M: Open AddExpenseModal
-    U->>M: Fill form & submit
-    M->>R: expenseRepository.create()
-    R->>DB: INSERT INTO expenses
-    DB-->>R: Return lastInsertRowId
-    R-->>M: Success
-    M->>S: Close & refresh
-    S->>R: loadData()
-    R->>DB: SELECT queries
-    DB-->>R: Return data
-    R-->>S: Update state
-    S->>U: Display updated UI
-```
-
-### Data Repository Pattern
-
-```mermaid
-classDiagram
-    class expenseRepository {
-        +getAll() ExpenseWithAccount[]
-        +getByDateRange(start, end, accountId?) ExpenseWithAccount[]
-        +getById(id) ExpenseWithAccount
-        +create(accountId, amount, category, date, description?) number
-        +update(id, accountId, amount, category, date, description?) void
-        +delete(id) void
-        +getCategorySummary(start, end, accountId?) CategorySummary[]
-        +getTotalSpend(start, end, accountId?) number
-        +getMonthlyTrend(start, end, accountId?) MonthlyData[]
-        +getRecent(limit) ExpenseWithAccount[]
-        +bulkCreate(expenses) number
-    }
-    
-    class accountRepository {
-        +getAll() Account[]
-        +getById(id) Account
-        +getByName(name) Account
-        +create(name, type, icon?) number
-        +update(id, name, type, icon?) void
-        +delete(id) void
-    }
-```
-
----
-
-## Services
-
-### Notification Service
-
-The notification service handles scheduled push notifications:
-
-```mermaid
-flowchart LR
-    A[App Start] --> B[Request Permissions]
-    B --> C{Granted?}
-    C -->|Yes| D[Schedule Notifications]
-    C -->|No| E[Skip]
-    
-    D --> F[Daily Reminder<br/>9 PM Every Day]
-    D --> G[Weekly Summary<br/>Sunday 9 PM]
-    
-    F --> H[Trigger]
-    H --> I[Show Notification]
-    
-    G --> J[Trigger]
-    J --> K[Fetch Weekly Data]
-    K --> L[Show Summary]
-```
-
-### Notification Service API
-
-| Method | Description |
-|--------|-------------|
-| `requestPermissions()` | Request notification permissions |
-| `scheduleDailyReminder()` | Schedule daily 9 PM reminder |
-| `scheduleWeeklySummary()` | Schedule Sunday 9 PM summary |
-| `scheduleAllNotifications()` | Schedule both notifications |
-| `cancelNotification(id)` | Cancel specific notification |
-| `cancelAllNotifications()` | Cancel all scheduled notifications |
-| `sendTestNotification()` | Send immediate test notification |
-| `sendWeeklySummaryWithData()` | Send summary with actual spending data |
-
----
-
-## Categories
-
-The app includes 20 predefined expense categories:
-
-| ID | Name | Icon | Color |
-|----|------|------|-------|
-| `food` | Food & Dining | 🍽️ restaurant | #22C55E |
-| `rent` | Rent | 🏠 home | #14B8A6 |
-| `family` | Family | 👨‍👩‍👧 people | #F97316 |
-| `emi` | EMI & Loans | 💳 card | #EF4444 |
-| `transport` | Travel | ✈️ airplane | #06B6D4 |
-| `shopping` | Shopping | 🛍️ bag-handle | #8B5CF6 |
-| `entertainment` | Entertainment | 🎮 game-controller | #EC4899 |
-| `bills` | Bills & Utilities | ⚡ flash | #F59E0B |
-| `health` | Health & Fitness | 💪 fitness | #10B981 |
-| `education` | Education | 🎓 school | #3B82F6 |
-| `personal` | Personal Care | 🧍 body | #A855F7 |
-| `groceries` | Groceries | 🧺 basket | #84CC16 |
-| `gadgets` | Gadgets | 📱 phone-portrait | #6366F1 |
-| `trip` | Trip | 🗺️ map | #0EA5E9 |
-| `investment` | Investment | 📈 trending-up | #059669 |
-| `leisure` | Leisure | ☕ cafe | #D946EF |
-| `office` | Office | 💼 briefcase | #78716C |
-| `fuel` | Fuel | ⛽ speedometer | #EA580C |
-| `kids` | Kids | 😊 happy | #FB7185 |
-| `others` | Others | ⋯ ellipsis-horizontal | #64748B |
-
----
-
-## Theme System
-
-The app uses a context-based theming system:
-
-```typescript
-interface ThemeColors {
-  primary: string;      // Main accent color
-  background: string;   // Screen background
-  surface: string;      // Card backgrounds
-  surfaceVariant: string;
-  text: string;         // Primary text
-  textSecondary: string;
-  textMuted: string;
-  border: string;
-  error: string;
-  success: string;
-  warning: string;
-  tabBarInactive: string;
-}
-```
-
-### Usage
-
-```typescript
-const { colors, isDark, toggleTheme } = useTheme();
-
-// Apply colors
-<View style={{ backgroundColor: colors.surface }}>
-  <Text style={{ color: colors.text }}>Hello</Text>
-</View>
-```
-
----
-
-## File Structure Summary
-
-```
-src/
-├── components/          # 10 reusable UI components
-├── constants/           # Categories, theme colors
-├── context/             # ThemeContext provider
-├── database/
-│   ├── database.ts      # DB connection & utilities
-│   ├── schema.ts        # Table definitions
-│   └── repositories/    # Data access layer
-│       ├── accountRepository.ts
-│       └── expenseRepository.ts
-├── navigation/          # Tab navigator setup
-├── screens/             # 4 main screens
-│   ├── DashboardScreen.tsx
-│   ├── ExpensesScreen.tsx
-│   ├── AccountsScreen.tsx
-│   └── SettingsScreen.tsx
-├── services/
-│   └── notificationService.ts
-├── types/               # TypeScript interfaces
-└── utils/               # Helper functions
-    ├── bankIcons.ts
-    ├── csvUtils.ts
-    └── dateUtils.ts
-```
+| Service | Location | Responsibility |
+|---------|----------|----------------|
+| `appLockService` | `src/services/appLockService.ts` | Device biometric / PIN / pattern lock via `expo-local-authentication` |
+| `authService` | `src/services/authService.ts` | Google Sign-In & Firebase Auth state |
+| `cloudBackupService` | `src/services/cloudBackupService.ts` | Chunked Firestore backup, restore & JSON export |
+| `smsListenerService` | `src/services/smsListenerService.ts` | Android SMS permissions, inbox scan & scan duration settings |
+| `smsParser` | `src/services/smsParser.ts` | Bank SMS transaction parsing (HDFC, ICICI, SBI, Canara, IOB, Indian Bank) |
+| `categorizerService` | `src/services/categorizerService.ts` | Learns and applies merchant-to-category rules |
+| `notificationService` | `src/services/notificationService.ts` | Daily 9 PM reminder & Sunday 9 PM weekly summary |

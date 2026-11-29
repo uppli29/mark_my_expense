@@ -4,10 +4,8 @@
 
 ### Prerequisites
 
-1. **Node.js** (v18 or later) - [Download](https://nodejs.org/)
-2. **Expo Go App** on your mobile device:
-   - Android: [Google Play Store](https://play.google.com/store/apps/details?id=host.exp.exponent)
-   - iOS: [App Store](https://apps.apple.com/app/expo-go/id982107779)
+1. **Node.js** (v18 or later; v24 recommended for EAS builds) - [Download](https://nodejs.org/)
+2. **Android Studio / Xcode** (required to build native modules like `@react-native-firebase/*`, `expo-local-authentication`, `react-native-get-sms-android`, and `react-native-android-widget`)
 
 ---
 
@@ -18,13 +16,13 @@
 ```bash
 # Clone the repository
 git clone <repository_url>
-cd expense_tracker_mobile
+cd mark_my_expense
 
 # Install dependencies
 npm install
 ```
 
-> **Note**: If you encounter peer dependency issues, try `npm install --legacy-peer-deps`
+> **Note**: `.npmrc` includes `legacy-peer-deps=true` to avoid optional peer dependency conflicts during `npm ci` / `npm install`.
 
 ### Step 2: Configure Firebase (`google-services.json`)
 
@@ -36,63 +34,44 @@ npm install
   firebase login
   firebase apps:sdkconfig android -p mark-my-expense-b1398 > google-services.json
   ```
-- **Google Sign-In Debug Builds**: Add your new machine's debug keystore SHA-1 fingerprint under **Project settings → Your apps → Add fingerprint** in Firebase Console so Google Sign-In works in debug builds.
+- **Google Sign-In Debug Builds**: Add your machine's debug keystore SHA-1 fingerprint under **Project settings → Your apps → Add fingerprint** in Firebase Console so Google Sign-In works in debug builds.
 
-### Step 3: Start Development Server
+### Step 3: Run Locally (Native Development Build)
+
+Because the app uses native modules (Firebase, Biometric/App Lock, SMS Reader, Android Widget), use a native build rather than Expo Go:
 
 ```bash
-# Standard mode (requires same WiFi network)
-npx expo start
-
-# Tunnel mode (works across networks)
-npx expo start --tunnel
-
-# Native Android development build (required for Firebase, SMS, and Widget modules)
+# Build and run on Android
 npm run android
+
+# Build and run on iOS (macOS)
+npm run ios
+
+# Or start Metro bundler for an already-installed dev client
+npm start
 ```
-
-This will display a QR code in your terminal.
-
-### Step 3: Run on Mobile
-
-#### Android
-1. Open the **Expo Go** app
-2. Tap **Scan QR Code**
-3. Scan the QR code shown in your terminal
-
-#### iOS
-1. Open the **Camera** app
-2. Point at the QR code
-3. Tap the notification banner to open in Expo Go
 
 ---
 
-## Building for Production
+## Building APKs (EAS Build)
 
-### Android APK
-
+### Option A: From Your Machine
 ```bash
-# Install EAS CLI (one-time)
-npm install -g eas-cli
-
 # Login to Expo account
-eas login
+npx eas-cli login
 
 # Build preview APK
-eas build -p android --profile preview
+npx eas-cli build -p android --profile preview
 
-# Build production AAB (for Play Store)
-eas build -p android --profile production
+# Build production APK
+npx eas-cli build -p android --profile production
 ```
 
-### iOS Build
-
-Requires macOS with Xcode:
-
-```bash
-# Build for TestFlight/App Store
-eas build -p ios --profile preview
-```
+### Option B: On-Demand via GitHub Actions
+1. In GitHub **Settings → Secrets and variables → Actions**, add:
+   - `EXPO_TOKEN`: Your Expo access token
+   - `GOOGLE_SERVICES_JSON`: Full contents of `./google-services.json`
+2. Open **GitHub → Actions → EAS Android Build → Run workflow**, choose `preview` or `production`, and click **Run workflow**.
 
 ---
 
@@ -100,25 +79,15 @@ eas build -p ios --profile preview
 
 | Issue | Solution |
 |-------|----------|
-| QR code not scanning | Use tunnel mode: `npx expo start --tunnel` |
-| "Network request failed" | Ensure phone and computer on same WiFi |
-| App stuck on splash | Shake device → Reload |
-| Metro bundler error | Delete `node_modules` and reinstall |
-| SQLite error on web | Use mobile device - SQLite works best on iOS/Android |
-| Notifications not working | Check app permissions in device settings |
+| Google Sign-In fails on debug build | Add your debug keystore SHA-1 in Firebase Console |
+| App stuck on splash | Shake device → Reload, or clear Metro cache |
+| Metro bundler error | Run `npx expo start --clear` |
+| SQLite error on web | Use Android/iOS — SQLite & native modules target mobile |
+| Notifications not working | Check app notification permissions in device settings |
 
 ### Clear Cache
 
 ```bash
-# Clear Expo cache
-npx expo start --clear
-
-# Clear Metro bundler cache
-rm -rf node_modules/.cache
-
-# Full reset
-rm -rf node_modules
-npm install
 npx expo start --clear
 ```
 
@@ -127,96 +96,43 @@ npx expo start --clear
 ## App Features Overview
 
 ### Dashboard
-- Weekly and monthly expense bar charts
-- Quick add expense button (FAB)
-- Recent expenses list
-- Dark/Light mode toggle
+- Hero monthly spend card with daily average, month-over-month comparison, and stacked category summary
+- Accounts monthly spend carousel (tap an account to view its expenses)
+- Recent expenses list with **See All** link
+- **Sync SMS** button in header (Android) and floating `+` add button
 
 ### Expenses
-- Date range picker with presets
-- Account filter dropdown
-- Category filter dropdown
-- 6-month spending trend graph
-- Category breakdown chart
-- Full expense list with edit, swipe-to-delete, and multi-select delete
+- **`Transactions` | `Analytics`** segmented view
+- Defaults to **This Month**, with date presets (**This Month**, **Last Month**, **7 Days**, **Last 3 Months**, **All Time**), Account/Category filter sheets, search, and **Clear** chip
+- Date-grouped list with daily subtotals, edit, swipe-to-delete, multi-select bulk delete, and floating `+` button
+- Interactive 6-month **Spending Trend** chart (tap a point to inspect) and **Expenses by Category** breakdown
 
-### Budget
-- Monthly, yearly, and one-time budgets
-- Per-category spending limits and progress tracking
+### Budgets
+- Overall **Budgeted / Spent / Left** summary card
+- Monthly, yearly, and one-time budgets with per-category limits and progress tracking
 
 ### Accounts
-- Add bank accounts and cards
-- Custom bank icons
-- View per-account expenses
+- Add, edit, merge, and delete bank accounts and cards with custom bank icons
+- Displays monthly spend & transaction count per account (tap to view expenses)
 
 ### Settings
-- **Cloud Backup & Restore**: Google Sign-In, Firestore backup/restore, and JSON snapshot export/import
-- **Data Management**: Export expenses to CSV, import from CSV, and download sample CSV format
-- **App Lock**: Biometric / device passcode lock on launch and background resume
-- **Daily Reminder**: Toggle 9 PM expense logging reminder
-- **Weekly Summary**: Toggle Sunday 9 PM spending summary
-- **Test Notifications**: Verify notifications work
-- **Erase All Data**: Delete all accounts, expenses, and budgets
+- **Appearance**: System, Light, or Dark mode
+- **Security (App Lock)**: Require device pattern, PIN, password, or fingerprint on launch and background resume
+- **Cloud Backup**: Google Sign-In, Firestore backup/restore, and JSON snapshot export
+- **CSV Data**: Export expenses to CSV, import from CSV, and download sample CSV template
+- **Notifications**: Daily reminder (9 PM) and Weekly summary (Sunday 9 PM), plus test/preview actions
+- **SMS Sync (Android)**: Permission status, auto-track toggle, and scan duration
+- **Danger Zone**: Erase all local data
 
 ---
 
 ## Data Storage
 
-All primary data is stored **locally on your device** using SQLite:
-- Location: `expense_tracker.db` in app's private directory
-- Offline-first with optional manual cloud backup to Cloud Firestore
-- Data persists across app updates
-
-### Database Tables
-
+All primary data is stored **locally on your device** using SQLite (`expense_tracker.db`):
 1. **accounts**: Bank accounts and cards
 2. **expenses**: All expense records
 3. **budgets** & **budget_categories**: Budget definitions and category limits
-4. **processed_sms_hashes** & **merchant_rules**: SMS deduplication and auto-categorization rules
+4. **processed_sms_hashes**: SMS deduplication hashes
+5. **merchant_rules**: Learned merchant-to-category rules
 
-See [Architecture Guide](./docs/ARCHITECTURE.md) for detailed schema.
-
----
-
-## Notification Permissions
-
-The app requests notification permissions on first launch:
-
-- **Android**: Automatically requested
-- **iOS**: Permission popup will appear
-
-To manage permissions later:
-- **Android**: Settings → Apps → Mark My Expense → Notifications
-- **iOS**: Settings → Mark My Expense → Notifications
-
----
-
-## Development
-
-### Recommended VSCode Extensions
-
-- ESLint
-- Prettier
-- React Native Tools
-- TypeScript Hero
-
-### Hot Reload
-
-Changes to React components will hot reload automatically. For database schema changes, you may need to:
-1. Clear app data, or
-2. Uninstall and reinstall the app
-
-### Debugging
-
-- Shake device to open React Native dev menu
-- Use "Debug Remote JS" for Chrome DevTools
-- Console logs appear in Metro bundler terminal
-
----
-
-## Support
-
-For issues or questions:
-1. Check [Troubleshooting](#troubleshooting) above
-2. Review [Architecture Guide](./docs/ARCHITECTURE.md)
-3. File an issue on GitHub
+See [Architecture Guide](./docs/ARCHITECTURE.md) for the full schema.

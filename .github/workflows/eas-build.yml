@@ -1,4 +1,4 @@
-name: EAS Android Build
+name: EAS Android Build & Release
 
 on:
   workflow_dispatch:
@@ -11,20 +11,78 @@ on:
         options:
           - preview
           - production
+      bump:
+        description: 'Version Bump'
+        required: true
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build & Release Android APK
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 24.x
           cache: npm
+
+      - name: Bump version in app.json and package.json
+        id: version
+        env:
+          BUMP_TYPE: ${{ github.event.inputs.bump }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const appJson = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            const pkgJson = JSON.parse(fs.readFileSync("package.json", "utf8"));
+
+            const parts = (appJson.expo.version || "2.0.0").split(".").map(Number);
+            let [major, minor, patch] = [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+
+            if (process.env.BUMP_TYPE === "major") {
+              major += 1; minor = 0; patch = 0;
+            } else if (process.env.BUMP_TYPE === "minor") {
+              minor += 1; patch = 0;
+            } else {
+              patch += 1;
+            }
+
+            const nextVersion = `${major}.${minor}.${patch}`;
+            const nextCode = (appJson.expo.android?.versionCode || 1) + 1;
+
+            appJson.expo.version = nextVersion;
+            appJson.expo.android = appJson.expo.android || {};
+            appJson.expo.android.versionCode = nextCode;
+            pkgJson.version = nextVersion;
+
+            fs.writeFileSync("app.json", JSON.stringify(appJson, null, 2) + "\n");
+            fs.writeFileSync("package.json", JSON.stringify(pkgJson, null, 2) + "\n");
+
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${nextVersion}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${nextCode}\n`);
+          '
+
+      - name: Commit and push version bump
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app.json package.json
+          git commit -m "chore: bump version to v${{ steps.version.outputs.version }} (${{ steps.version.outputs.version_code }}) [skip ci]"
+          git push
 
       - name: Setup Expo and EAS
         uses: expo/expo-github-action@v8
@@ -45,5 +103,28 @@ jobs:
           fi
           printf '%s' "$GOOGLE_SERVICES_JSON" > google-services.json
 
-      - name: Trigger EAS Build
-        run: eas build --platform android --profile ${{ github.event.inputs.profile }} --non-interactive --no-wait
+      - name: Run EAS Build and wait for artifact
+        run: |
+          eas build --platform android --profile ${{ github.event.inputs.profile }} --non-interactive --json > build.json
+
+      - name: Download built APK
+        run: |
+          APK_URL=$(jq -r 'if type == "array" then .[0].artifacts.buildUrl else .artifacts.buildUrl end' build.json)
+          if [ -z "$APK_URL" ] || [ "$APK_URL" = "null" ]; then
+            echo "Error: Could not extract APK URL from build.json"
+            cat build.json
+            exit 1
+          fi
+          curl -fSL -o "mark-my-expense-v${{ steps.version.outputs.version }}-${{ github.event.inputs.profile }}.apk" "$APK_URL"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}-${{ github.event.inputs.profile }}
+          name: Mark My Expense v${{ steps.version.outputs.version }} (${{ github.event.inputs.profile }})
+          body: |
+            Automated Android (${{ github.event.inputs.profile }}) build.
+            - **Version:** `v${{ steps.version.outputs.version }}`
+            - **Android versionCode:** `${{ steps.version.outputs.version_code }}`
+          prerelease: ${{ github.event.inputs.profile == 'preview' }}
+          files: mark-my-expense-v${{ steps.version.outputs.version }}-${{ github.event.inputs.profile }}.apk
