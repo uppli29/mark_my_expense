@@ -8,7 +8,6 @@ import {
     TextInput,
     Modal,
     Alert,
-    ActivityIndicator,
     ScrollView,
     Image,
     KeyboardAvoidingView,
@@ -548,11 +547,6 @@ export const AccountsScreen: React.FC = () => {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-    },
-    loadingContainer: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
     },
     addHeaderBtn: {
         flexDirection: 'row',

@@ -572,6 +572,9 @@ export const ExpensesScreen: React.FC = () => {
                     contentContainerStyle={[styles.listContent, { paddingBottom: 100 }]}
                     showsVerticalScrollIndicator={false}
                     stickySectionHeadersEnabled={false}
+                    initialNumToRender={12}
+                    maxToRenderPerBatch={10}
+                    windowSize={7}
                 />
             ) : (
                 <ScrollView
@@ -756,11 +759,6 @@ export const ExpensesScreen: React.FC = () => {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-    },
-    loadingContainer: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
     },
     selectionHeader: {
         flexDirection: 'row',

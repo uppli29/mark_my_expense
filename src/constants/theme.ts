@@ -47,14 +47,6 @@ export const darkTheme = {
 
 export type ThemeColors = typeof lightTheme.colors;
 
-export const RADIUS = {
-    sm: 8,
-    md: 12,
-    lg: 16,
-    xl: 20,
-    pill: 999,
-} as const;
-
 export const FONTS = {
     regular: 'Inter_400Regular',
     medium: 'Inter_500Medium',
